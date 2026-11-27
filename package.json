@@ -75,5 +75,8 @@
     "js-sha256": "0.11.1",
     "telegram": "2.26.22",
     "upng-js": "2.1.0"
+  },
+  "dependencies": {
+    "pebble-pill-menu": "github:TomBolger/pebble-pill-menu#84ca3679d9bebe40ceba216ff11774fa7fff807f"
   }
 }

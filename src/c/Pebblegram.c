@@ -4,6 +4,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "message_keys.auto.h"
+#include <pebble-pill-menu/pebble-pill-menu.h>
 
 #define MAX_CHATS 20
 #define MAX_MESSAGES 9
@@ -230,8 +231,8 @@ static PropertyAnimation *s_messages_animation;
 
 static Window *s_action_window;
 static Layer *s_action_layer;
-static ActionMenu *s_native_action_menu;
-static ActionMenuLevel *s_native_action_root;
+static PillMenu *s_native_action_menu;
+static PillMenuLevel *s_native_action_root;
 static ActionMenuMode s_action_mode;
 static ActionMenuMode s_native_deferred_mode;
 static int s_action_selected;
@@ -2576,6 +2577,16 @@ static void close_touch_keyboard(void) {
 }
 #endif
 
+// Where message `index` is drawn in the messages layer, after layout.
+static GRect message_bubble_rect(int index, GRect bounds) {
+  int bubble_w = message_bubble_width(bounds);
+  int inset = message_side_inset(bounds);
+  int offset = ROUND_UI ? 6 : 0;
+  int x = s_messages[index].outgoing ? bounds.size.w - bubble_w - inset + offset : inset - offset;
+  x = PG_MAX(2, PG_MIN(x, bounds.size.w - bubble_w - 2));
+  return GRect(x, s_message_y[index] - s_chat_scroll_offset, bubble_w, s_message_h[index]);
+}
+
 static void messages_root_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   graphics_context_set_fill_color(ctx, CHAT_BG);
@@ -2604,17 +2615,15 @@ static void messages_root_update_proc(Layer *layer, GContext *ctx) {
     char display_text[MESSAGE_PREVIEW_TEXT + 8];
     bool selected = i == s_selected_message;
     bool truncated = (int)strlen(message->text) > MESSAGE_PREVIEW_TEXT;
-    int bubble_w = message_bubble_width(bounds);
+    GRect bubble = message_bubble_rect(i, bounds);
+    int bubble_w = bubble.size.w;
     int text_w = bubble_w - 10;
-    int inset = message_side_inset(bounds);
-    int offset = ROUND_UI ? 6 : 0;
-    int x = message->outgoing ? bounds.size.w - bubble_w - inset + offset : inset - offset;
-    x = PG_MAX(2, PG_MIN(x, bounds.size.w - bubble_w - 2));
+    int x = bubble.origin.x;
     int name_h = (!message->outgoing && message->sender[0]) ? 16 : 0;
     int reaction_h = (message->reactions[0] || message->meta[0]) ? 17 : 0;
     int context_h = message_context_height(message);
-    int y = s_message_y[i] - s_chat_scroll_offset;
-    int bubble_h = s_message_h[i];
+    int y = bubble.origin.y;
+    int bubble_h = bubble.size.h;
 
     if (y > bounds.size.h) {
       break;
@@ -2626,7 +2635,6 @@ static void messages_root_update_proc(Layer *layer, GContext *ctx) {
     }
 
     GColor fill = BW_UI ? GColorWhite : (message->outgoing ? OUT_BUBBLE : IN_BUBBLE);
-    GRect bubble = GRect(x, y, bubble_w, bubble_h);
 
     graphics_context_set_fill_color(ctx, fill);
     graphics_fill_rect(ctx, bubble, 6, GCornersAll);
@@ -4504,7 +4512,7 @@ static void outbox_failed_callback(DictionaryIterator *iter, AppMessageResult re
 
 static void close_action_window(void) {
   if (s_native_action_menu) {
-    action_menu_close(s_native_action_menu, true);
+    pill_menu_close(s_native_action_menu, true);
     return;
   }
   if (s_action_window) {
@@ -4541,7 +4549,7 @@ static int action_item_count(void) {
   return 0;
 }
 
-static void native_action_perform(ActionMenu *action_menu, const ActionMenuItem *action,
+static void native_action_perform(PillMenu *action_menu, const PillMenuItem *action,
                                   void *context);
 
 #define NATIVE_ACTION_INDEX_NONE 0xffff
@@ -4624,19 +4632,19 @@ static int native_action_data_index(void *data) {
   return index == NATIVE_ACTION_INDEX_NONE ? -1 : (int)index;
 }
 
-static bool native_add_action(ActionMenuLevel *level, const char *label,
+static bool native_add_action(PillMenuLevel *level, const char *label,
                               ActionItem item, int index) {
-  return action_menu_level_add_action(level, label, native_action_perform,
+  return pill_menu_level_add_action(level, label, native_action_perform,
                                       native_action_data(item, index)) != NULL;
 }
 
-static void native_add_child(ActionMenuLevel *parent, ActionMenuLevel *child,
+static void native_add_child(PillMenuLevel *parent, PillMenuLevel *child,
                              const char *label) {
   if (!child) {
     return;
   }
-  if (!action_menu_level_add_child(parent, child, label)) {
-    action_menu_hierarchy_destroy(child, NULL, NULL);
+  if (!pill_menu_level_add_child(parent, child, label)) {
+    pill_menu_hierarchy_destroy(child, NULL, NULL);
   }
 }
 
@@ -4645,9 +4653,9 @@ static void native_defer_action_mode(ActionMenuMode mode) {
   s_native_has_deferred_mode = true;
 }
 
-static ActionMenuLevel *native_create_canned_level(bool as_reply) {
+static PillMenuLevel *native_create_canned_level(bool as_reply) {
   int count = canned_reply_count();
-  ActionMenuLevel *level = action_menu_level_create((uint16_t)PG_MAX(1, count));
+  PillMenuLevel *level = pill_menu_level_create((uint16_t)PG_MAX(1, count));
   if (!level) {
     return NULL;
   }
@@ -4662,13 +4670,13 @@ static ActionMenuLevel *native_create_canned_level(bool as_reply) {
   return level;
 }
 
-static ActionMenuLevel *native_create_emoji_level(bool as_reply) {
+static PillMenuLevel *native_create_emoji_level(bool as_reply) {
   int count = emoji_reply_count();
-  ActionMenuLevel *level = action_menu_level_create((uint16_t)PG_MAX(1, count));
+  PillMenuLevel *level = pill_menu_level_create((uint16_t)PG_MAX(1, count));
   if (!level) {
     return NULL;
   }
-  action_menu_level_set_display_mode(level, ActionMenuLevelDisplayModeThin);
+  pill_menu_level_set_display_mode(level, PillMenuLevelDisplayModeThin);
   for (int i = 0; i < count; i++) {
     native_add_action(level, emoji_reply_glyph_at(i),
                       as_reply ? ActionItemReplyEmoji : ActionItemEmoji, i);
@@ -4676,21 +4684,21 @@ static ActionMenuLevel *native_create_emoji_level(bool as_reply) {
   return level;
 }
 
-static ActionMenuLevel *native_create_reaction_level(void) {
+static PillMenuLevel *native_create_reaction_level(void) {
   int count = reaction_grid_count();
-  ActionMenuLevel *level = action_menu_level_create((uint16_t)PG_MAX(1, count));
+  PillMenuLevel *level = pill_menu_level_create((uint16_t)PG_MAX(1, count));
   if (!level) {
     return NULL;
   }
-  action_menu_level_set_display_mode(level, ActionMenuLevelDisplayModeThin);
+  pill_menu_level_set_display_mode(level, PillMenuLevelDisplayModeThin);
   for (int i = 0; i < count; i++) {
     native_add_action(level, reaction_grid_choices()[i].glyph, ActionItemReact, i);
   }
   return level;
 }
 
-static ActionMenuLevel *native_create_reply_level(void) {
-  ActionMenuLevel *level = action_menu_level_create(3);
+static PillMenuLevel *native_create_reply_level(void) {
+  PillMenuLevel *level = pill_menu_level_create(3);
   if (!level) {
     return NULL;
   }
@@ -4700,8 +4708,8 @@ static ActionMenuLevel *native_create_reply_level(void) {
   return level;
 }
 
-static ActionMenuLevel *native_build_main_level(void) {
-  ActionMenuLevel *level = action_menu_level_create((uint16_t)PG_MAX(1, action_item_count()));
+static PillMenuLevel *native_build_main_level(void) {
+  PillMenuLevel *level = pill_menu_level_create((uint16_t)PG_MAX(1, action_item_count()));
   if (!level) {
     return NULL;
   }
@@ -4731,8 +4739,8 @@ static ActionMenuLevel *native_build_main_level(void) {
   return level;
 }
 
-static ActionMenuLevel *native_build_chat_level(void) {
-  ActionMenuLevel *level = action_menu_level_create(5);
+static PillMenuLevel *native_build_chat_level(void) {
+  PillMenuLevel *level = pill_menu_level_create(5);
   if (!level) {
     return NULL;
   }
@@ -4744,8 +4752,8 @@ static ActionMenuLevel *native_build_chat_level(void) {
   return level;
 }
 
-static ActionMenuLevel *native_build_confirm_level(void) {
-  ActionMenuLevel *level = action_menu_level_create(2);
+static PillMenuLevel *native_build_confirm_level(void) {
+  PillMenuLevel *level = pill_menu_level_create(2);
   if (!level) {
     return NULL;
   }
@@ -4755,7 +4763,7 @@ static ActionMenuLevel *native_build_confirm_level(void) {
   return level;
 }
 
-static ActionMenuLevel *native_build_action_level(ActionMenuMode mode) {
+static PillMenuLevel *native_build_action_level(ActionMenuMode mode) {
   switch (mode) {
     case ActionMenuMain:
       return native_build_main_level();
@@ -4777,9 +4785,9 @@ static ActionMenuLevel *native_build_action_level(ActionMenuMode mode) {
   return NULL;
 }
 
-static void native_action_menu_did_close(ActionMenu *menu, const ActionMenuItem *performed_action,
+static void native_action_menu_did_close(PillMenu *menu, const PillMenuItem *performed_action,
                                          void *context) {
-  ActionMenuLevel *root = s_native_action_root;
+  PillMenuLevel *root = s_native_action_root;
   bool start_dictation_after_close = s_native_deferred_dictation;
   bool show_next = s_native_has_deferred_mode;
   ActionMenuMode next_mode = s_native_deferred_mode;
@@ -4790,13 +4798,41 @@ static void native_action_menu_did_close(ActionMenu *menu, const ActionMenuItem 
   s_native_has_deferred_mode = false;
 
   if (root) {
-    action_menu_hierarchy_destroy(root, NULL, NULL);
+    pill_menu_hierarchy_destroy(root, NULL, NULL);
   }
 
   if (start_dictation_after_close) {
     start_dictation();
   } else if (show_next) {
     show_action_window(next_mode);
+  }
+}
+
+// The selected message's bubble, or the compose bubble, in window coordinates and clipped to
+// the messages layer: what a chat's action menu grows out of on round watches.
+static void native_action_menu_origin(PillMenuShape *origin) {
+  if (!ROUND_UI || !s_messages_root) {
+    return;
+  }
+  recalc_message_layout();
+  GRect bounds = layer_get_bounds(s_messages_root);
+  GRect frame = layer_get_frame(s_messages_root);
+  GRect box;
+  uint16_t radius;
+  if (has_selected_message()) {
+    box = message_bubble_rect(s_selected_message, bounds);
+    radius = 6;
+  } else if (compose_target_is_selected()) {
+    box = compose_rect_for_bounds(bounds);
+    radius = COMPOSE_BUBBLE_H / 2;
+  } else {
+    return;
+  }
+  box.origin.x += frame.origin.x;
+  box.origin.y += frame.origin.y;
+  grect_clip(&box, &frame);
+  if (box.size.w > 0 && box.size.h > 0) {
+    *origin = (PillMenuShape){ .box = box, .radius = radius };
   }
 }
 
@@ -4809,7 +4845,7 @@ static bool show_native_action_menu(ActionMenuMode mode) {
   }
 
   if (s_native_action_menu) {
-    action_menu_close(s_native_action_menu, false);
+    pill_menu_close(s_native_action_menu, false);
     return false;
   }
 
@@ -4820,7 +4856,7 @@ static bool show_native_action_menu(ActionMenuMode mode) {
     return false;
   }
 
-  ActionMenuConfig config = {
+  PillMenuConfig config = {
     .root_level = s_native_action_root,
     .context = NULL,
     .colors = {
@@ -4829,20 +4865,27 @@ static bool show_native_action_menu(ActionMenuMode mode) {
     },
     .will_close = NULL,
     .did_close = native_action_menu_did_close,
-    .align = ActionMenuAlignCenter
+    .align = PillMenuAlignCenter,
+    // Round: open over the chats or the chat, out of what is selected there
+    .window = s_main_window,
   };
-  s_native_action_menu = action_menu_open(&config);
+  if (s_view_state == ViewStateChat) {
+    native_action_menu_origin(&config.origin);
+  } else {
+    config.menu_layer = s_chat_menu;
+  }
+  s_native_action_menu = pill_menu_open(&config);
   if (!s_native_action_menu) {
-    action_menu_hierarchy_destroy(s_native_action_root, NULL, NULL);
+    pill_menu_hierarchy_destroy(s_native_action_root, NULL, NULL);
     s_native_action_root = NULL;
     return false;
   }
   return true;
 }
 
-static void native_action_perform(ActionMenu *action_menu, const ActionMenuItem *action,
+static void native_action_perform(PillMenu *action_menu, const PillMenuItem *action,
                                   void *context) {
-  void *data = action_menu_item_get_action_data(action);
+  void *data = pill_menu_item_get_action_data(action);
   ActionItem item = native_action_data_item(data);
   int index = native_action_data_index(data);
 
@@ -5291,8 +5334,9 @@ static void main_back_click_handler(ClickRecognizerRef recognizer, void *context
 
 #if TOUCH_KEYBOARD_AVAILABLE
 static void touch_handler(const TouchEvent *event, void *context) {
+  // The action menu takes the touches meant for it while it is open
   if (!TOUCH_KEYBOARD_ENABLED || !event || event->type != TouchEvent_Liftoff ||
-      s_view_state != ViewStateChat || !s_messages_root) {
+      s_view_state != ViewStateChat || !s_messages_root || s_native_action_menu) {
     return;
   }
 

@@ -612,3 +612,57 @@ Build result after this pass:
 - Diorite: 42,741 byte RAM footprint, 22,795 bytes free heap.
 - Emery: 44,045 byte RAM footprint, 87,027 bytes free heap.
 - Gabbro: 44,129 byte RAM footprint, 86,943 bytes free heap.
+
+## 2026-11-27 Gabbro Pill Action Menu
+
+Branch: `pill-menu`
+
+Status: implementation complete; build passed. Tested on the Gabbro and Emery
+SDK emulators with a scripted phone. Needs on-watch confirmation on Gabbro.
+
+Changes:
+
+- Action menus now use `pebble-pill-menu`, from
+  `github:TomBolger/pebble-pill-menu` pinned to a commit. On Gabbro they open
+  over the chat list or chat instead of in a separate window, as the firmware's
+  round action menus do; Basalt, Diorite, and Emery keep the SDK ActionMenu.
+- Chat-list long press grows the menu out of the selected chat row.
+- Chat-view Select grows the menu out of the selected message bubble, or the
+  New message bubble, clipped to the visible message area.
+- Menus chained from `did_close` (Reply, canned/emoji confirm, Delete Chat
+  confirm) grow out of the same selection again.
+- Emoji and reaction levels show as a three-column grid on Gabbro.
+- The touch keyboard handler ignores touches while an action menu is open.
+- The message bubble rectangle is computed in one place, shared by drawing and
+  the menu.
+
+Build result versus `main` with SDK 4.33.1:
+
+- Basalt: 42,749 byte RAM footprint, 22,787 bytes free heap (main 42,729 /
+  22,807).
+- Diorite: 42,757 / 22,779 (main 42,741 / 22,795).
+- Emery: 44,069 / 87,003 (main 44,045 / 87,027).
+- Gabbro: 53,949 / 77,123 (main 44,129 / 86,943). The menu code is about 8 KB.
+
+Gabbro heap with the menu open, measured with a long chat and a photo loaded:
+
+- 52.2 KB free before opening.
+- Opening out of the photo bubble, the worst case: 25.1 KB free at the lowest.
+  The snapshot of the bubble's on-screen content is capped at half the free
+  heap.
+- Opening out of a chat-list row: 43.0 KB free at the lowest.
+
+Notes:
+
+- Touch: the app does not opt in to touch navigation and the keyboard is
+  compiled out, so the menu, like the chat list, gets no touches; buttons work
+  as before.
+- A Select long-click subscription makes the SDK hold single clicks until the
+  button comes up, so the chat-view menu opens on release, as before.
+
+Test focus:
+
+- Gabbro: long-press a chat, Select on incoming, outgoing, photo, and tall
+  messages, and on New message; Reply, React, Emoji, canned confirm, Delete
+  Chat confirm; Back out of sub-levels and close.
+- Emery, Basalt, Diorite: menus unchanged.
