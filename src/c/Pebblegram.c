@@ -4874,7 +4874,16 @@ static bool show_native_action_menu(ActionMenuMode mode) {
   } else {
     config.menu_layer = s_chat_menu;
   }
+  // The app's icon in the circle, white on the app colour. The menu keeps a copy, and its rows
+  // stay in the light theme: this version has no dark mode.
+  GBitmap *icon = ROUND_UI ? gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MENU_ICON) : NULL;
+  config.icon_bitmap = icon;
+  config.icon_tint = GColorWhite;
+  config.theme = PillMenuThemeLight;
   s_native_action_menu = pill_menu_open(&config);
+  if (icon) {
+    gbitmap_destroy(icon);
+  }
   if (!s_native_action_menu) {
     pill_menu_hierarchy_destroy(s_native_action_root, NULL, NULL);
     s_native_action_root = NULL;

@@ -666,3 +666,25 @@ Test focus:
   messages, and on New message; Reply, React, Emoji, canned confirm, Delete
   Chat confirm; Back out of sub-levels and close.
 - Emery, Basalt, Diorite: menus unchanged.
+
+## 2026-11-27 Gabbro Pill Menu: Light Theme and Icon
+
+Branch: `pill-menu`
+
+Status: implementation complete; build passed. Tested on the Gabbro SDK
+emulator with a scripted phone.
+
+Changes:
+
+- Bumped `pebble-pill-menu` to the commit with light and dark themes and bitmap
+  icons.
+- Gabbro action menus draw their rows in the light theme, black on white, as the
+  firmware's round menus do with dark mode off. This version of Pebblegram has
+  no dark mode, so they stay light. The circle and selected pill keep the app
+  colour.
+- The circle holds the app's paper plane icon, from the existing
+  `IMAGE_MENU_ICON` PNG, tinted white. The menu keeps its own copy, so the
+  bitmap is freed as soon as the menu opens.
+
+Build result: unchanged from the previous pass apart from Gabbro code size;
+Basalt, Diorite, and Emery still use the SDK ActionMenu.

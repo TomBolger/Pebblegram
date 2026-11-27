@@ -77,6 +77,6 @@
     "upng-js": "2.1.0"
   },
   "dependencies": {
-    "pebble-pill-menu": "github:TomBolger/pebble-pill-menu#84ca3679d9bebe40ceba216ff11774fa7fff807f"
+    "pebble-pill-menu": "github:TomBolger/pebble-pill-menu#79afebcd78fdc34c8f48cb446d759b1b59c490f7"
   }
 }
