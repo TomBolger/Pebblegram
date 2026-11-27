@@ -53,7 +53,7 @@ function runtimeConfig(gram, creds) {
 
 function missingCredentials(config, creds) {
   if (!config.apiId || !config.apiHash) {
-    return 'Build missing Telegram API credentials.';
+    return 'Enter your Telegram API ID and API hash in Pebblegram settings.';
   }
   if (creds.loginMethod !== 'qr' && !creds.phone) {
     return 'Enter phone in settings.';
@@ -211,7 +211,7 @@ function pinAuthDc(client, config) {
 function codeDestination(result) {
   var type = result && result.type ? result.type.className : '';
   if (type === 'auth.SentCodeTypeApp') {
-    return 'to your other Telegram app (check the "Telegram" chat)';
+    return 'to your "Telegram" chat';
   }
   if (type === 'auth.SentCodeTypeSms' || type === 'auth.SentCodeTypeSmsWord' ||
       type === 'auth.SentCodeTypeSmsPhrase') {
@@ -230,6 +230,27 @@ function codeDestination(result) {
   return 'to your Telegram account';
 }
 
+// Telegram sometimes answers a code request without sending a code anyone can
+// read: it wants a login email set up first, or it will only deliver the code
+// to official apps (Firebase SMS). Only QR login gets past those.
+function codeUndeliverable(result) {
+  var type = result && result.type ? result.type.className : '';
+  return type === 'auth.SentCodeTypeSetUpEmailRequired' ||
+         type === 'auth.SentCodeTypeFirebaseSms';
+}
+
+// An error the watch shows with a live countdown. retry: request again at zero.
+function countdownError(seconds, text, retry) {
+  var err = new Error(text.replace('%s', String(seconds)));
+  err.countdown = {until: Date.now() + seconds * 1000, text: text, retry: !!retry};
+  return err;
+}
+
+function waitingForCode(creds) {
+  return new Error('Code sent ' + (cache.get('codeVia', '') || 'to your Telegram account') +
+                   '. Enter it in settings, or press Select for QR login.');
+}
+
 function supersededLogin() {
   return new Error('Login superseded.');
 }
@@ -245,10 +266,8 @@ function requestCode(gram, config, creds) {
   pinAuthDc(client, config);
   if (codeRequestAge !== null && codeRequestAge < CODE_REQUEST_MIN_INTERVAL_MS) {
     var waitSeconds = Math.ceil((CODE_REQUEST_MIN_INTERVAL_MS - codeRequestAge) / 1000);
-    if (creds.phoneCodeHash && creds.pendingSession) {
-      return Promise.reject(new Error('A Telegram login code was already requested. Enter that code, or wait ' + waitSeconds + ' seconds before requesting another.'));
-    }
-    return Promise.reject(new Error('Telegram login code recently requested. Wait ' + waitSeconds + ' seconds before requesting another.'));
+    return Promise.reject(countdownError(waitSeconds,
+      'A code was sent recently. New code in %s s, or press Select for QR login.', true));
   }
   return timeout(
     Promise.resolve().then(function() {
@@ -268,15 +287,30 @@ function requestCode(gram, config, creds) {
           throw supersededLogin();
         });
       }
+      if (result && typeof result.phoneCodeHash === 'string' && codeUndeliverable(result) && result.nextType) {
+        reportStatus('Asking for another code...');
+        return client.invoke(new gram.Api.auth.ResendCode({
+          phoneNumber: creds.phone,
+          phoneCodeHash: result.phoneCodeHash
+        })).catch(function() {
+          return result;
+        });
+      }
+      return result;
+    }).then(function(result) {
       if (!result || typeof result.phoneCodeHash !== 'string') {
         if (result && result.className === 'auth.SentCodeSuccess') {
           throw new Error('Telegram reports this session is already authorized.');
         }
         throw new Error('Telegram did not return a login code hash.');
       }
+      if (codeUndeliverable(result)) {
+        throw new Error('Telegram would not send a code to this app. Press Select to log in with a QR code.');
+      }
       // Start the resend cooldown only once Telegram actually sent a code, so a
       // failed request doesn't lock the user out for five minutes.
       cache.noteCodeRequest(creds.phone);
+      cache.set('codeVia', codeDestination(result));
       reportStatus('Code requested.');
       cache.setPhoneCodeRequest(result.phoneCodeHash, client.session.save());
       cache.clearCode();
@@ -290,11 +324,7 @@ function requestCode(gram, config, creds) {
         return result;
       });
     }).then(function(result) {
-      if (result && result.type && result.type.className === 'auth.SentCodeTypeApp') {
-        throw new Error('Code was sent to another Telegram app. Press Select for QR login.');
-      }
-      throw new Error('Telegram sent a login code ' + codeDestination(result) +
-                      '. Open Pebblegram settings on your phone, enter the code, then tap Save.');
+      throw waitingForCode();
     }, function(err) {
       return closeClient(client).then(function() {
         throw err;
@@ -305,8 +335,13 @@ function requestCode(gram, config, creds) {
   ).then(function(value) {
     return value;
   }, function(err) {
+    var flood = String(telegramErrorCode(err)).match(/^FLOOD_WAIT_?(\d+)/);
     if (!loginStillCurrent(generation)) {
       throw supersededLogin();
+    }
+    if (flood) {
+      throw countdownError(parseInt(flood[1], 10),
+        'Telegram is limiting login codes. Try again in %s s, or press Select for QR login.', false);
     }
     throw err;
   });
@@ -751,6 +786,11 @@ function getClient() {
       return;
     }
 
+    if (!creds.session && !creds.code && creds.phoneCodeHash && creds.pendingSession) {
+      fail(waitingForCode());
+      return;
+    }
+
     if (!creds.session && !creds.code) {
       requestCode(gram, config, creds).then(resolve).catch(fail);
       return;
@@ -783,6 +823,13 @@ function getClient() {
     });
   });
   clientPromise = promise;
+  // fail() can run before `promise` is assigned (a synchronous check), so also
+  // forget a failed attempt here; otherwise the next try replays a stale error.
+  promise.catch(function() {
+    if (clientPromise === promise) {
+      clientPromise = null;
+    }
+  });
 
   return clientPromise;
 }
@@ -794,5 +841,6 @@ module.exports = {
   reset: reset,
   setQrHandler: setQrHandler,
   setStatusHandler: setStatusHandler,
-  saveSettings: cache.saveSettings
+  saveSettings: cache.saveSettings,
+  clearCodeRequest: cache.clearCodeRequest
 };

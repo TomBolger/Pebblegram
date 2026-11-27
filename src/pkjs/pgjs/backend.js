@@ -48,6 +48,11 @@ function create(options) {
           data.loginMethod !== 'qr' && !submittingCode && !submittingPassword &&
           !!(data.phone && String(data.phone).trim());
         auth.saveSettings(data);
+        // Saving the code page with no code means "send me a new one".
+        if (state.authStage === 'code' && data.code !== undefined && !submittingCode &&
+            !submittingPassword && data.loginMethod !== 'qr') {
+          auth.clearCodeRequest();
+        }
         if (data.resetSession || data.loginMethod === 'qr' || abandonQr) {
           auth.reset();
         }

@@ -426,6 +426,41 @@ function error(text, offerQr) {
   sendToWatch(payload);
 }
 
+// Login errors that carry a countdown (a code-request wait) are re-sent every
+// second so the watch counts down; a request the user asked for is retried at zero.
+var countdownTimer = null;
+
+function stopCountdown() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+}
+
+function loginError(err) {
+  var countdown = err && err.countdown;
+  stopCountdown();
+  if (!countdown) {
+    error(err && err.message ? err.message : 'Auth failed', !activePgjs().hasSession());
+    return;
+  }
+  function tick() {
+    var left = Math.ceil((countdown.until - Date.now()) / 1000);
+    if (left > 0) {
+      error(countdown.text.replace('%s', String(left)), true);
+      return;
+    }
+    stopCountdown();
+    if (countdown.retry) {
+      getChats(false);
+    } else {
+      error('You can try again now: open Pebblegram again, or press Select for QR login.', true);
+    }
+  }
+  tick();
+  countdownTimer = setInterval(tick, 1000);
+}
+
 function sendQrPayload(payload) {
   if (!watchReady) {
     pendingQr = payload;
@@ -456,6 +491,7 @@ function showQr(url) {
 }
 
 function startQrLogin() {
+  stopCountdown();
   chatLoadPromise = null;
   status('Starting QR login...');
   activePgjs().startQrLogin().then(function() {
@@ -466,7 +502,7 @@ function startQrLogin() {
     if (message === 'QR login cancelled.' || message === 'Login superseded.') {
       return;
     }
-    error(message, !activePgjs().hasSession());
+    loginError(err);
   });
 }
 
@@ -1404,6 +1440,7 @@ function getChats(silent) {
     return chatLoadPromise;
   }
   if (!silent) {
+    stopCountdown();
     status('Connecting...');
   }
   var load;
@@ -1423,7 +1460,7 @@ function getChats(silent) {
     } else if (isSupersededLogin(err)) {
       debugLog('Superseded login: ' + message);
     } else if (!activePgjs().hasSession()) {
-      error(message, true);
+      loginError(err);
     } else {
       promiseError('Chats failed', err);
     }
@@ -2121,6 +2158,7 @@ Pebble.addEventListener('webviewclosed', function(event) {
     return;
   }
 
+  stopCountdown();
   activePgjs().applySettings(data);
   if (data.cannedReplies) {
     localStorage.setItem('cannedReplies', data.cannedReplies);
@@ -2133,6 +2171,6 @@ Pebble.addEventListener('webviewclosed', function(event) {
     getChats(false);
   }).catch(function(err) {
     debugLog('Auth failed: ' + (err && err.message ? err.message : String(err || 'unknown error')));
-    error(err && err.message ? err.message : 'Auth failed', !activePgjs().hasSession());
+    loginError(err);
   });
 });

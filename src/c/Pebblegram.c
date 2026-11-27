@@ -571,7 +571,8 @@ static bool s_chat_first_paint_reported;
 static bool s_loading_error;
 static bool s_offer_qr;
 #define QR_MAX_MODULES 73
-static uint8_t s_qr_bits[(QR_MAX_MODULES * QR_MAX_MODULES + 7) / 8];
+// Only allocated while a login QR is on screen (it is up to 667 bytes).
+static uint8_t *s_qr_bits;
 static int s_qr_modules;
 static bool s_chat_view_pending;
 static bool s_loading_messages;
@@ -2043,6 +2044,8 @@ static int16_t chat_menu_get_header_height_callback(MenuLayer *menu_layer, uint1
 
 static void clear_qr(void) {
   s_qr_modules = 0;
+  free(s_qr_bits);
+  s_qr_bits = NULL;
 }
 
 static bool qr_module_dark(int row, int col) {
@@ -2126,21 +2129,26 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
     int logo_r = PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 24, 24, 24, 24, 30, 24, 30);
     int block_h = logo_r * 2 + 64;
     int top = PG_MAX(4, (bounds.size.h - block_h) / 2 - (ROUND_UI ? 8 : 0));
+    // Small screens drop the logo on login errors so the whole message fits.
+    bool compact = s_loading_error && bounds.size.h < 160;
     GPoint logo_c = GPoint(bounds.size.w / 2, top + logo_r);
     graphics_context_set_fill_color(ctx, s_loading_error ? PBL_IF_COLOR_ELSE(GColorSunsetOrange, GColorBlack) :
                                                            PBL_IF_COLOR_ELSE(GColorVividCerulean, GColorBlack));
-    graphics_fill_circle(ctx, logo_c, logo_r);
-    if (s_loading_error) {
+    if (compact) {
+      // No logo: the headline and message start at the top.
+    } else if (s_loading_error) {
+      graphics_fill_circle(ctx, logo_c, logo_r);
       graphics_context_set_text_color(ctx, GColorWhite);
       graphics_draw_text(ctx, "!", fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
                          GRect(logo_c.x - logo_r, logo_c.y - 20, logo_r * 2, 34),
                          GTextOverflowModeFill, GTextAlignmentCenter, NULL);
     } else {
       int scale = (logo_r * 4) / 15;
+      graphics_fill_circle(ctx, logo_c, logo_r);
       draw_paper_plane(ctx, GPoint(logo_c.x - (8 * scale) / 4 - 1, logo_c.y - (8 * scale) / 4 + 1),
                        scale, GColorWhite, PBL_IF_COLOR_ELSE(GColorVividCerulean, GColorBlack));
     }
-    int text_y = top + logo_r * 2 + 4;
+    int text_y = compact ? 2 : top + logo_r * 2 + 4;
     const char *headline = s_loading_error ? "Login needs attention" :
                            (s_bridge_ready ? "No chats yet" : "Pebblegram");
     graphics_context_set_text_color(ctx, TG_TEXT);
@@ -2149,7 +2157,8 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
     if (s_loading_error) {
       graphics_context_set_text_color(ctx, TG_SUBTEXT);
       graphics_draw_text(ctx, s_loading_text, font_14(),
-                         GRect(safe.origin.x + 6, text_y + 22, safe.size.w - 12, bounds.size.h - text_y - 40),
+                         GRect(safe.origin.x + 6, text_y + 22, safe.size.w - 12,
+                               bounds.size.h - (s_offer_qr ? 24 : 4) - text_y - 22),
                          GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
       if (s_offer_qr) {
         graphics_draw_text(ctx, "Select: QR login", font_bold14(),
@@ -6326,6 +6335,12 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     if (modules <= 0 || modules > QR_MAX_MODULES || !qr_data || qr_data->length < qr_bytes) {
       clear_qr();
     } else {
+      clear_qr();
+      s_qr_bits = malloc(qr_bytes);
+      if (!s_qr_bits) {
+        mark_chat_menu_dirty();
+        return;
+      }
       memcpy(s_qr_bits, qr_data->value->data, qr_bytes);
       s_qr_modules = modules;
       s_loading_error = false;
