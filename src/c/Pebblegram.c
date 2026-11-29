@@ -38,7 +38,6 @@
 #define APP_OUTBOX_SIZE PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 512, 512, 512, 512, 1024, 512, 1024)
 #define BW_UI PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 0, 0, 0, 1, 0, 1, 0)
 #define ROUND_UI PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 0, 0, 0, 0, 0, 0, 1)
-#define CHAT_AVATAR_ARC 170
 #define MAX_CANNED 10
 #define CANNED_TEXT_LEN 40
 #define PG_MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -2206,16 +2205,13 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   int right = safe.origin.x + safe.size.w - 5;
   int right2 = right;
   if (ROUND_UI) {
-    // Avatars ride a wide arc (radius CHAT_AVATAR_ARC) that touches the screen's
-    // left edge at mid-height: a gentle circular sweep that lets them slide off
-    // the bezel near the top and bottom instead of swinging into the middle.
-    // Text follows the avatar; each line ends at the circle's right edge at its
-    // own middle height (an edge pixel of a glyph may touch the bezel).
+    // Each avatar sits a small gap inside the display edge at its own height,
+    // so it stays on screen and inside the row's highlight, which follows the
+    // same edge. Text follows the avatar; each line ends at the circle's right
+    // edge at its own middle height.
     int left;
-    int dy = avatar_c.y + s_round_org.y - PBL_DISPLAY_HEIGHT / 2;
-    dy = PG_MIN(dy < 0 ? -dy : dy, CHAT_AVATAR_ARC);
-    avatar_c.x = avatar_r + 5 - s_round_org.x + CHAT_AVATAR_ARC -
-                 round_isqrt(CHAT_AVATAR_ARC * CHAT_AVATAR_ARC - dy * dy);
+    round_span(avatar_c.y, avatar_c.y, 0, &left, &right);
+    avatar_c.x = left + avatar_r + 6;
     round_span(line1_y + 10, line1_y + 10, 6, &left, &right);
     round_span(line2_y + 10, line2_y + 10, 6, &left, &right2);
   }
