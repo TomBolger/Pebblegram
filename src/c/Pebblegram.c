@@ -37,7 +37,6 @@
 #define APP_OUTBOX_SIZE PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 512, 512, 512, 512, 1024, 512, 1024)
 #define BW_UI PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 0, 0, 0, 1, 0, 1, 0)
 #define ROUND_UI PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 0, 0, 0, 0, 0, 0, 1)
-#define CHAT_AVATAR_ARC 170
 #define MAX_CANNED 10
 #define CANNED_TEXT_LEN 40
 #define PG_MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -2169,10 +2168,14 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   GColor on_selected = TG_ON_SELECTED;
   GColor title_color = selected ? on_selected : TG_TEXT;
   GColor sub_color = selected ? on_selected : TG_SUBTEXT;
-  if (selected && !ROUND_UI) {
+  if (selected) {
     graphics_context_set_fill_color(ctx, row_bg);
-    // Leave a 1px gap above the highlight and above the separator line.
-    graphics_fill_rect(ctx, GRect(0, 1, bounds.size.w, bounds.size.h - 3), 0, GCornerNone);
+    if (ROUND_UI) {
+      round_fill(ctx, GRect(0, 1, bounds.size.w, bounds.size.h - 2), 6, 2, row_bg);
+    } else {
+      // Leave a 1px gap above the highlight and above the separator line.
+      graphics_fill_rect(ctx, GRect(0, 1, bounds.size.w, bounds.size.h - 3), 0, GCornerNone);
+    }
   }
 
   int avatar_r = CHAT_AVATAR_R;
@@ -2182,23 +2185,14 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   int right = safe.origin.x + safe.size.w - 5;
   int right2 = right;
   if (ROUND_UI) {
-    // Avatars ride a wide arc (radius CHAT_AVATAR_ARC) that touches the screen's
-    // left edge at mid-height: a gentle circular sweep that lets them slide off
-    // the bezel near the top and bottom instead of swinging into the middle.
-    // The highlight is a pill that starts just left of the avatar, so it follows
-    // the same arc; the bezel trims its right end. Text follows the avatar; each
-    // line ends at the circle's right edge at its own middle height.
+    // Avatar centres lie on a circle concentric with the screen, a 5px gap inside
+    // the bezel, so every avatar follows the screen edge and stays on screen.
+    // Text follows the avatar; each line ends at the circle's right edge at its
+    // own middle height.
     int left;
-    int dy = avatar_c.y + s_round_org.y - PBL_DISPLAY_HEIGHT / 2;
-    dy = PG_MIN(dy < 0 ? -dy : dy, CHAT_AVATAR_ARC);
-    avatar_c.x = avatar_r + 5 - s_round_org.x + CHAT_AVATAR_ARC -
-                 round_isqrt(CHAT_AVATAR_ARC * CHAT_AVATAR_ARC - dy * dy);
-    if (selected) {
-      int pill_x = avatar_c.x - avatar_r - 4;
-      graphics_context_set_fill_color(ctx, row_bg);
-      graphics_fill_rect(ctx, GRect(pill_x, 1, bounds.size.w - pill_x + 40, bounds.size.h - 2),
-                         (bounds.size.h - 2) / 2, GCornersLeft);
-    }
+    int avatar_x;
+    round_span(avatar_c.y, avatar_c.y, avatar_r + 5, &avatar_x, &left);
+    avatar_c.x = avatar_x;
     round_span(line1_y + 10, line1_y + 10, 6, &left, &right);
     round_span(line2_y + 10, line2_y + 10, 6, &left, &right2);
   }
