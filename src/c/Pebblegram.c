@@ -90,6 +90,7 @@ static Theme s_theme;
 #define TG_ON_ACCENT s_theme.on_accent
 #define TG_ON_RING s_theme.on_ring
 #define HEADER_H PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 26, 26, 26, 26, 32, 26, 34)
+#define CHAT_ROW_H PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 44, 44, 44, 44, 48, 44, 46)
 // Chat list avatar radius. The phone sends profile photos at exactly this
 // diameter (see AVATAR_SIZE in index.js), so they are drawn pixel for pixel.
 #define CHAT_AVATAR_R PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 15, 15, 15, 15, 19, 15, 16)
@@ -2169,13 +2170,10 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   GColor title_color = selected ? on_selected : TG_TEXT;
   GColor sub_color = selected ? on_selected : TG_SUBTEXT;
   if (selected) {
+    // Edge to edge (a round screen trims the ends); a 1px gap above the
+    // highlight and above the separator line.
     graphics_context_set_fill_color(ctx, row_bg);
-    if (ROUND_UI) {
-      round_fill(ctx, GRect(0, 1, bounds.size.w, bounds.size.h - 2), 6, 2, row_bg);
-    } else {
-      // Leave a 1px gap above the highlight and above the separator line.
-      graphics_fill_rect(ctx, GRect(0, 1, bounds.size.w, bounds.size.h - 3), 0, GCornerNone);
-    }
+    graphics_fill_rect(ctx, GRect(0, 1, bounds.size.w, bounds.size.h - 3), 0, GCornerNone);
   }
 
   int avatar_r = CHAT_AVATAR_R;
@@ -2185,13 +2183,17 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   int right = safe.origin.x + safe.size.w - 5;
   int right2 = right;
   if (ROUND_UI) {
-    // Avatar centres lie on a circle concentric with the screen, a 5px gap inside
-    // the bezel, so every avatar follows the screen edge and stays on screen.
-    // Text follows the avatar; each line ends at the circle's right edge at its
-    // own middle height.
+    // Avatar centres follow a circle concentric with the screen, a 5px gap inside
+    // the bezel, down to the height of the first row below the header. Further
+    // out they keep that x and may clip a little at the bezel, rather than
+    // swinging into the middle. Text follows the avatar; each line ends at the
+    // circle's right edge at its own middle height.
     int left;
     int avatar_x;
-    round_span(avatar_c.y, avatar_c.y, avatar_r + 5, &avatar_x, &left);
+    int mid = PBL_DISPLAY_HEIGHT / 2 - s_round_org.y;
+    int reach = PBL_DISPLAY_HEIGHT / 2 - HEADER_H - CHAT_ROW_H / 2;
+    int avatar_y = PG_MAX(mid - reach, PG_MIN(mid + reach, avatar_c.y));
+    round_span(avatar_y, avatar_y, avatar_r + 5, &avatar_x, &left);
     avatar_c.x = avatar_x;
     round_span(line1_y + 10, line1_y + 10, 6, &left, &right);
     round_span(line2_y + 10, line2_y + 10, 6, &left, &right2);
@@ -2262,7 +2264,6 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   }
 }
 
-#define CHAT_ROW_H PBL_PLATFORM_SWITCH(PBL_PLATFORM_TYPE_CURRENT, 44, 44, 44, 44, 48, 44, 46)
 
 static int16_t chat_menu_get_cell_height_callback(struct MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
   if (s_chat_count == 0) {
