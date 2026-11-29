@@ -1,10 +1,9 @@
 #include <pebble.h>
+#include <pebble-keyboard/pebble-keyboard.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include "message_keys.auto.h"
-#include "kb_words.h"
 
 #define MAX_CHATS 20
 #define MAX_MESSAGES 9
@@ -285,7 +284,6 @@ static const uint8_t TG_NAME_COLORS[7] = {
 #define IMAGE_DIAG_LOGS 0
 #define STATUS_CLEAR_MS 1000
 #define VIEW_TRANSITION_MS 120
-#define TOUCH_KEYBOARD_ENABLED 1
 #define TOUCH_KEYBOARD_MAX_TEXT 400
 // Only watches with a touchscreen. Pebble 2 Duo (flint) firmware exposes the
 // touch API too, but has no touchscreen and needs that RAM for itself.
@@ -535,13 +533,6 @@ static char *s_pending_text;
 static char s_pending_edit_message_id[MAX_ID];
 static char s_pending_chat_command[24];
 static bool s_pending_send_as_reply;
-static bool s_touch_keyboard_open;
-#if TOUCH_KEYBOARD_AVAILABLE
-static bool s_touch_keyboard_symbols;
-static bool s_touch_keyboard_shift;
-// Set when only the keyboard changed, so the chat layout need not be redone.
-static bool s_kb_redraw_only;
-#endif
 static char s_current_chat_id[MAX_ID];
 static bool s_leave_pending;  // leave_chat waits for the outbox (a draft save is going out)
 static char s_current_chat_title[48];
@@ -641,11 +632,8 @@ static void start_dictation(void);
 static void action_click_config_provider(void *context);
 static void action_window_unload(Window *window);
 #if TOUCH_KEYBOARD_AVAILABLE
-static int touch_keyboard_viewport_height(GRect bounds);
 static void touch_handler(const TouchEvent *event, void *context);
 #endif
-static bool touch_keyboard_supported(void);
-static void close_touch_keyboard(void);
 static void reset_touch_keyboard(void);
 static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const char *initial_text);
 static void touch_keyboard_send_result(bool ok);
@@ -977,16 +965,20 @@ static __attribute__((unused)) GColor tg_name_color(const char *name) {
   return PBL_IF_COLOR_ELSE((GColor){.argb = TG_NAME_COLORS[tg_hash(name) % 7]}, TG_TEXT);
 }
 
+static char upper_ascii(char c) {
+  return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+}
+
 static void chat_initials(const char *title, char *initials, size_t initials_size) {
   initials[0] = '\0';
   if (!title || !title[0] || initials_size < 2) {
     return;
   }
-  initials[0] = toupper((unsigned char)title[0]);
+  initials[0] = upper_ascii(title[0]);
   initials[1] = '\0';
   for (int i = 1; title[i] && initials_size > 2; i++) {
     if (title[i - 1] == ' ' && title[i] != ' ') {
-      initials[1] = toupper((unsigned char)title[i]);
+      initials[1] = upper_ascii(title[i]);
       initials[2] = '\0';
       return;
     }
@@ -1412,14 +1404,6 @@ static void set_message_image_progress(Message *message, int percent) {
   }
 }
 
-static int visible_message_height(GRect bounds) {
-#if TOUCH_KEYBOARD_AVAILABLE
-  return s_touch_keyboard_open ? touch_keyboard_viewport_height(bounds) : bounds.size.h;
-#else
-  return bounds.size.h;
-#endif
-}
-
 static int message_image_top(int index, GRect bounds) {
   (void)bounds;
   return s_message_y[index] + s_box[index].image_y;
@@ -1434,7 +1418,7 @@ static int message_image_distance(int index) {
   }
   GRect bounds = layer_get_bounds(s_messages_root);
   int view_top = s_chat_scroll_timer ? clamp_scroll_offset(s_chat_scroll_target) : s_chat_scroll_offset;
-  int view_bottom = view_top + visible_message_height(bounds);
+  int view_bottom = view_top + bounds.size.h;
   int top = message_image_top(index, bounds);
   int bottom = top + s_box[index].image_h;
   if (bottom < view_top) {
@@ -1454,13 +1438,13 @@ static bool message_image_scrolls_tall(int index, GRect bounds, int margin) {
   if (index < 0 || index >= s_message_count || !s_messages[index].image_placeholder) {
     return false;
   }
-  return s_box[index].image_h > visible_message_height(bounds) - (margin * 2);
+  return s_box[index].image_h > bounds.size.h - (margin * 2);
 }
 
 static int message_image_edge_scroll_target(int index, GRect bounds, int margin, bool align_top) {
   int image_top = message_image_top(index, bounds);
   int image_bottom = image_top + s_box[index].image_h;
-  return align_top ? image_top - margin : image_bottom + margin - visible_message_height(bounds);
+  return align_top ? image_top - margin : image_bottom + margin - bounds.size.h;
 }
 
 static size_t image_heap_free(void) {
@@ -2324,13 +2308,7 @@ static int clamp_scroll_offset(int offset) {
     return 0;
   }
   GRect bounds = layer_get_bounds(s_messages_root);
-  int visible_h = bounds.size.h;
-#if TOUCH_KEYBOARD_AVAILABLE
-  if (s_touch_keyboard_open) {
-    visible_h = touch_keyboard_viewport_height(bounds);
-  }
-#endif
-  int max_offset = PG_MAX(0, s_chat_content_height - visible_h);
+  int max_offset = PG_MAX(0, s_chat_content_height - bounds.size.h);
   return PG_MAX(0, PG_MIN(offset, max_offset));
 }
 
@@ -3221,12 +3199,6 @@ static void recalc_message_layout(void) {
   }
 
   GRect bounds = layer_get_bounds(s_messages_root);
-#if TOUCH_KEYBOARD_AVAILABLE
-  s_kb_redraw_only = false;
-  int visible_h = s_touch_keyboard_open ? touch_keyboard_viewport_height(bounds) : bounds.size.h;
-#else
-  int visible_h = bounds.size.h;
-#endif
   int max_w = message_bubble_width(bounds);
   int y = ROUND_UI ? 8 : 5;
 
@@ -3241,17 +3213,16 @@ static void recalc_message_layout(void) {
     y += s_message_h[i];
   }
   int bottom_pad = ROUND_UI ? 28 : 5;  // round: keeps the input bar inside the circle
-  int compose_min_y = visible_h - COMPOSE_BAR_H - (ROUND_UI ? 28 : 5);
-  bool reserve_compose_bubble = s_at_newest && !s_touch_keyboard_open;
+  int compose_min_y = bounds.size.h - COMPOSE_BAR_H - (ROUND_UI ? 28 : 5);
   // Short chats sit at the bottom, just above the input bar, like Telegram.
-  if (reserve_compose_bubble && s_message_count > 0 && y + BUBBLE_GAP_OTHER < compose_min_y) {
+  if (s_at_newest && s_message_count > 0 && y + BUBBLE_GAP_OTHER < compose_min_y) {
     int shift = compose_min_y - BUBBLE_GAP_OTHER - y;
     for (int i = 0; i < s_message_count; i++) {
       s_message_y[i] += shift;
     }
     y += shift;
   }
-  if (reserve_compose_bubble) {
+  if (s_at_newest) {
     s_compose_bubble_y = PG_MAX(y + BUBBLE_GAP_OTHER, compose_min_y);
     s_chat_content_height = s_compose_bubble_y + COMPOSE_BAR_H + bottom_pad;
   } else {
@@ -3359,914 +3330,22 @@ static void render_messages(void) {
 
 #if TOUCH_KEYBOARD_AVAILABLE
 // ---------------------------------------------------------------------------
-// On-screen keyboard (touch watches: Pebble Time 2 / Emery, Round 2 / Gabbro)
+// Keyboard conversation (touch watches: Pebble Time 2 / Emery, Round 2 / Gabbro)
 //
-// Layout is 20 "units" wide per row so every row lines up:
-//   row 0: 10 letters x 2 units
-//   row 1:  9 letters x 2 units, centred (1 unit pad each side)
-//   row 2: shift 3 + 7 letters x 2 + delete 3
-//   row 3: 123 4 + comma 2 + space 8 + period 2 + send 4
-// Above the keys sit a 3-slot suggestion strip and the text field, which grows
-// upward (up to KB_MAX_LINES) while the keys stay put. Taps are matched to the
-// nearest key in the touched row, so there are no dead zones between keys.
-// Keys commit on lift-off (slide to correct), except delete, which fires on
-// touch-down and repeats while held. A drag across 2+ other letters is a swipe
-// word instead; a drag along the space bar or the text moves the cursor.
+// The keyboard itself, in a window of its own, is the pebble-keyboard package. This is
+// the chat's side of it: the draft (kept across closes and synced with Telegram), the
+// reply or edit target, and the pending message that stands in for a sent one.
 // ---------------------------------------------------------------------------
 
-#define KB_UNITS 20
-#define KB_LINE_H 20
-#define KB_FIELD_PAD 2
-#define KB_INPUT_TOP_GAP 3
-#define KB_INPUT_BOTTOM_GAP 2
-#define KB_MAX_LINES 3
-#define KB_MIN_CHAT_H 8
-#define KB_WRAP_CAP 24
-#define KB_STRIP_H 22
-#define KB_ROW_H PBL_IF_ROUND_ELSE(24, 22)
-#define KB_ROWS 4
-#define KB_PAD 3
-#define KB_ROUND_BOTTOM_GAP 22  // the keyboard colour continues below the keys, to the bezel
-#define KB_REPEAT_DELAY_MS 450
-#define KB_REPEAT_MS 90
-#define KB_WORD_DELETE_AFTER 12  // repeats (about 1.5 s with the delay) before delete takes words
 #define KB_SAVE_RETRY_MS 600
-#define KB_DOUBLE_TAP_MS 400
-#define KB_SLIDE_HOLD 3
-#define KB_SPACE_DRAG_START 6
-#define KB_FIELD_DRAG_START 6
-#define KB_SPACE_DRAG_STEP 7
-#define KB_SWIPE_OTHER_KEYS 2
-#define KB_SWIPE_KEYS_MAX 41  // the word engine reads up to 40
-#define KB_SWIPE_SAMPLE_PX 4
-#define KB_TRAIL_POINTS 10
-#define KB_SUGGESTIONS 3
 
-typedef enum {
-  KeyNone,
-  KeyChar,
-  KeyShift,
-  KeyDelete,
-  KeySymbols,
-  KeySpace,
-  KeySend,
-  KeyText,
-  KeySuggestion
-} KeyKind;
-
-typedef struct {
-  KeyKind kind;
-  char ch;
-  int8_t row;
-  int8_t index;
-} KeyHit;
-
-typedef enum {
-  KbStripWords,  // completions for the word being typed
-  KbStripUndo,   // slot 0 holds the word autocorrect replaced
-  KbStripSwipe   // best swiped word plus alternatives
-} KbStripMode;
-
-static const char *const KB_ALPHA[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
-static const char *const KB_SYMBOLS[3] = {"1234567890", "-/:;()$&@", ".,?!'\"+"};
-static const char *const KB_SYMBOLS_2[3] = {"[]{}#%^*+=", "_\\|~<>`;:", ".,?!'\"@"};
-
+static Window *s_keyboard_window;  // the package's window while it is up
 static KeyboardMode s_kb_mode;
 static char *s_kb_draft;
 static char s_kb_target_id[MAX_ID];
-static bool s_kb_caps_lock;
-static bool s_kb_press_active;
-static KeyHit s_kb_pressed;
-static AppTimer *s_kb_repeat_timer;
-static uint32_t s_kb_last_shift_ms;
-static bool s_kb_touch_checked;
-static bool s_kb_touch_ok;
 static bool s_kb_awaiting_send;
-
-// Cursor (byte offset into the draft) and the word-wrapped view of the draft.
-static uint16_t s_kb_cursor;
-static uint16_t s_kb_line_start[KB_WRAP_CAP];
-static uint8_t s_kb_line_count = 1;
-static uint8_t s_kb_first_line;
-static uint8_t s_kb_visible_lines = 1;
-
-// Suggestion strip, autocorrect undo and swipe state.
-static bool s_kb_words_ready;
-static KbStripMode s_kb_strip_mode;
-static char s_kb_sugg[KB_SUGGESTIONS][KB_WORD_MAX];
-// What a tap on the strip replaces in Undo / Swipe mode (Words mode finds the word itself).
-static uint16_t s_kb_rep_start;
-static uint16_t s_kb_rep_len;
-static int s_kb_skip_ac_start = -1;
-static bool s_kb_swiping;
-static uint8_t s_kb_swipe_others;
-static char s_kb_swipe_keys[KB_SWIPE_KEYS_MAX];
-// The finger path in word-engine keyboard units (see kb_words.h), for shape matching.
-#define KB_SWIPE_PTS 64
-static uint8_t s_kb_swipe_x[KB_SWIPE_PTS];
-static uint8_t s_kb_swipe_y[KB_SWIPE_PTS];
-static uint8_t s_kb_swipe_pts;
-static GPoint s_kb_last_point;
-static GPoint s_kb_trail[KB_TRAIL_POINTS];
-static uint8_t s_kb_trail_count;
-static bool s_kb_space_drag;
-static int s_kb_drag_anchor;  // space bar: finger x; text field: finger y
-static uint8_t s_kb_repeats;  // delete repeats so far in this press
-static bool s_kb_field_scroll;  // the drag in the field scrolls it instead of moving the cursor
-static int s_kb_auto_sp = -1;  // cursor position right after an automatic space, if untouched since
 static uint32_t s_kb_synced;  // hash of the draft Telegram has (0: none)
 static AppTimer *s_kb_save_timer;
-
-static bool kb_hit_equal(KeyHit a, KeyHit b) {
-  return a.kind == b.kind && a.row == b.row && a.index == b.index;
-}
-
-static uint32_t kb_now_ms(void) {
-  time_t seconds;
-  uint16_t millis;
-  time_ms(&seconds, &millis);
-  return (uint32_t)seconds * 1000 + millis;
-}
-
-// Touch arrived in PebbleOS 4.9.164, and the "non-navigational" flag in 4.32.
-static WatchInfoVersion kb_firmware(void) {
-  return watch_info_get_firmware_version();
-}
-
-static bool kb_firmware_at_least(int major, int minor, int patch) {
-  WatchInfoVersion v = kb_firmware();
-  if (v.major != major) {
-    return v.major > major;
-  }
-  if (v.minor != minor) {
-    return v.minor > minor;
-  }
-  return v.patch >= patch;
-}
-
-static bool touch_keyboard_supported(void) {
-  if (!TOUCH_KEYBOARD_ENABLED) {
-    return false;
-  }
-  if (!s_kb_touch_checked) {
-    s_kb_touch_checked = true;
-    // Emery/Gabbro builds require PebbleOS 4.32+, which always has the touch API.
-    s_kb_touch_ok = touch_service_is_enabled();
-  }
-  return s_kb_touch_ok;
-}
-
-static const char *const *kb_rows(void) {
-  if (!s_touch_keyboard_symbols) {
-    return KB_ALPHA;
-  }
-  return s_touch_keyboard_shift ? KB_SYMBOLS_2 : KB_SYMBOLS;
-}
-
-static int kb_keys_block_height(void) {
-  return (KB_ROW_H * KB_ROWS) + KB_PAD;
-}
-
-static int kb_field_height_for(int lines) {
-  return (lines * KB_LINE_H) + (KB_FIELD_PAD * 2);
-}
-
-static int kb_field_height(void) {
-  return kb_field_height_for(s_kb_visible_lines);
-}
-
-static int kb_input_height(void) {
-  return KB_INPUT_TOP_GAP + kb_field_height() + KB_INPUT_BOTTOM_GAP;
-}
-
-static int kb_block_height(void) {
-  return kb_input_height() + KB_STRIP_H + kb_keys_block_height();
-}
-
-// Whole keyboard (input field + suggestion strip + keys) in message-layer
-// coordinates. The keys stay at the bottom; the input field grows upward.
-static GRect touch_keyboard_rect_for_bounds(GRect bounds) {
-  int h = kb_block_height();
-  int bottom = bounds.size.h - (ROUND_UI ? KB_ROUND_BOTTOM_GAP : 0);
-  return GRect(0, PG_MAX(0, bottom - h), bounds.size.w, h);
-}
-
-// Height of the message area left visible above the keyboard.
-static int touch_keyboard_viewport_height(GRect bounds) {
-  return PG_MAX(1, touch_keyboard_rect_for_bounds(bounds).origin.y);
-}
-
-// Horizontal span usable between y_top and y_bottom. On round screens this is
-// the circle's chord, so keys never fall off the curved edge.
-static void kb_span(GRect bounds, int y_top, int y_bottom, int *x, int *w) {
-  *x = 2;
-  *w = bounds.size.w - 4;
-#if defined(PBL_ROUND)
-  if (s_messages_root) {
-    int right;
-    s_round_org = layer_get_frame(s_messages_root).origin;
-    round_span(y_top, y_bottom, 2, x, &right);
-    *w = PG_MAX(48, right - *x);
-  }
-#endif
-}
-
-static int kb_keys_top(GRect keyboard_rect) {
-  return keyboard_rect.origin.y + keyboard_rect.size.h - kb_keys_block_height();
-}
-
-static int kb_strip_top(GRect keyboard_rect) {
-  return kb_keys_top(keyboard_rect) - KB_STRIP_H;
-}
-
-static int kb_row_top(GRect keyboard_rect, int row) {
-  return kb_keys_top(keyboard_rect) + (row * KB_ROW_H);
-}
-
-// Unit range [start, start + count) for a key in a row.
-static void kb_key_units(int row, int index, int *start, int *count) {
-  if (row == 0) {
-    *start = index * 2;
-    *count = 2;
-  } else if (row == 1) {
-    *start = 1 + index * 2;
-    *count = 2;
-  } else if (row == 2) {
-    if (index == 0) {
-      *start = 0;
-      *count = 3;
-    } else if (index == 8) {
-      *start = 17;
-      *count = 3;
-    } else {
-      *start = 3 + (index - 1) * 2;
-      *count = 2;
-    }
-  } else {
-    static const int starts[5] = {0, 4, 6, 14, 16};
-    static const int counts[5] = {4, 2, 8, 2, 4};
-    *start = starts[index];
-    *count = counts[index];
-  }
-}
-
-static int kb_row_key_count(int row) {
-  return row == 0 ? 10 : row == 1 ? 9 : row == 2 ? 9 : 5;
-}
-
-static KeyHit kb_key_at(int row, int index) {
-  KeyHit hit = {KeyNone, '\0', (int8_t)row, (int8_t)index};
-  const char *const *rows = kb_rows();
-  if (row == 0 || row == 1) {
-    hit.kind = KeyChar;
-    hit.ch = rows[row][index];
-  } else if (row == 2) {
-    if (index == 0) {
-      hit.kind = KeyShift;
-    } else if (index == 8) {
-      hit.kind = KeyDelete;
-    } else {
-      hit.kind = KeyChar;
-      hit.ch = rows[2][index - 1];
-    }
-  } else if (row == 3) {
-    if (index == 1 || index == 3) {
-      // Comma and period live on the bottom row: the most used punctuation.
-      hit.kind = KeyChar;
-      hit.ch = index == 1 ? ',' : '.';
-    } else {
-      hit.kind = index == 0 ? KeySymbols : index == 2 ? KeySpace : KeySend;
-    }
-  }
-  return hit;
-}
-
-static GRect kb_key_rect(GRect bounds, GRect keyboard_rect, int row, int index) {
-  int top = kb_row_top(keyboard_rect, row);
-  int x;
-  int w;
-  int start;
-  int count;
-  kb_span(bounds, top, top + KB_ROW_H, &x, &w);
-  kb_key_units(row, index, &start, &count);
-  int left = x + (w * start) / KB_UNITS;
-  int right = x + (w * (start + count)) / KB_UNITS;
-  return GRect(left + 1, top + 1, PG_MAX(1, right - left - 2), KB_ROW_H - 2);
-}
-
-static KeyHit kb_hit_test(GRect bounds, GPoint point) {
-  KeyHit none = {KeyNone, '\0', -1, -1};
-  GRect keyboard_rect = touch_keyboard_rect_for_bounds(bounds);
-  int rows_top = kb_row_top(keyboard_rect, 0);
-  int rows_bottom = kb_row_top(keyboard_rect, KB_ROWS);
-  int strip_top = kb_strip_top(keyboard_rect);
-  if (point.y < keyboard_rect.origin.y) {
-    return none;
-  }
-  if (point.y < strip_top) {
-    KeyHit text = {KeyText, '\0', -1, -1};
-    return text;
-  }
-  if (point.y < rows_top) {
-    int x;
-    int w;
-    kb_span(bounds, strip_top, rows_top, &x, &w);
-    int slot = w > 0 ? ((point.x - x) * KB_SUGGESTIONS) / w : 0;
-    KeyHit strip = {KeySuggestion, '\0', -1, (int8_t)PG_MAX(0, PG_MIN(KB_SUGGESTIONS - 1, slot))};
-    return strip;
-  }
-  // A little slack below the bottom row, where the bezel is.
-  if (point.y > rows_bottom + 10) {
-    return none;
-  }
-  int row = PG_MAX(0, PG_MIN(KB_ROWS - 1, (point.y - rows_top) / KB_ROW_H));
-  int top = kb_row_top(keyboard_rect, row);
-  int x;
-  int w;
-  kb_span(bounds, top, top + KB_ROW_H, &x, &w);
-  int unit = w > 0 ? ((point.x - x) * KB_UNITS) / w : 0;
-  unit = PG_MAX(0, PG_MIN(KB_UNITS - 1, unit));
-  int count = kb_row_key_count(row);
-  for (int i = 0; i < count; i++) {
-    int start;
-    int units;
-    kb_key_units(row, i, &start, &units);
-    if (unit < start + units || i == count - 1) {
-      return kb_key_at(row, i);
-    }
-  }
-  return none;
-}
-
-static bool kb_sentence_start(void) {
-  size_t len = s_kb_cursor;
-  if (len == 0) {
-    return true;
-  }
-  if (s_kb_draft[len - 1] != ' ') {
-    return false;
-  }
-  while (len > 0 && s_kb_draft[len - 1] == ' ') {
-    len--;
-  }
-  if (len == 0) {
-    return true;
-  }
-  char last = s_kb_draft[len - 1];
-  return last == '.' || last == '!' || last == '?';
-}
-
-// Auto-capitalise the first letter of the message and of each sentence.
-static void kb_update_auto_shift(void) {
-  if (s_touch_keyboard_symbols || s_kb_caps_lock || s_kb_mode == KeyboardModeEdit) {
-    return;
-  }
-  s_touch_keyboard_shift = kb_sentence_start();
-}
-
-// Only the keyboard changed, so the chat layout is still valid.
-static void kb_dirty(void) {
-  if (s_messages_root) {
-    s_kb_redraw_only = true;
-    mark_messages_dirty();
-  }
-}
-
-static bool kb_is_continuation(char c) {
-  return ((unsigned char)c & 0xc0) == 0x80;
-}
-
-// Byte offsets of the UTF-8 characters around `pos` (emoji are multi-byte).
-static int kb_prev_char(int pos) {
-  if (pos > 0) {
-    pos--;
-  }
-  while (pos > 0 && kb_is_continuation(s_kb_draft[pos])) {
-    pos--;
-  }
-  return pos;
-}
-
-static int kb_next_char(int pos) {
-  return text_next_char(s_kb_draft, pos);
-}
-
-static int kb_measure(int from, int to) {
-  return text_span_width(s_kb_draft, font_18(), from, to);
-}
-
-// Field rect span. Taken from the lowest line, the narrowest on a round
-// screen, so the wrapping never depends on how many lines are showing.
-static void kb_field_span(GRect bounds, int *x, int *w) {
-  int bottom = kb_strip_top(touch_keyboard_rect_for_bounds(bounds)) - KB_INPUT_BOTTOM_GAP;
-  kb_span(bounds, bottom - kb_field_height_for(1), bottom, x, w);
-  *x += 4;
-  *w -= 8;
-}
-
-static int kb_input_text_width(void) {
-  GRect bounds = s_messages_root ? layer_get_bounds(s_messages_root) : GRect(0, 0, 200, 200);
-  int x;
-  int w;
-  kb_field_span(bounds, &x, &w);
-  return PG_MAX(20, w - 16);
-}
-
-static void kb_wrap(void) {
-  int len = (int)strlen(s_kb_draft);
-  int width = kb_input_text_width();
-  int count = 1;
-  int start = 0;
-  s_kb_line_start[0] = 0;
-  while (count < KB_WRAP_CAP) {
-    int next = line_next(s_kb_draft, font_18(), start, width, len);
-    // A trailing newline leaves one more (empty) line to type on.
-    if (next <= start || (next >= len && s_kb_draft[next - 1] != '\n')) {
-      break;
-    }
-    s_kb_line_start[count++] = (uint16_t)next;
-    start = next;
-  }
-  s_kb_line_count = (uint8_t)count;
-}
-
-static int kb_line_of(int pos) {
-  int line = 0;
-  while (line + 1 < s_kb_line_count && s_kb_line_start[line + 1] <= pos) {
-    line++;
-  }
-  return line;
-}
-
-// End of the text drawn on a line (its newline is not drawn).
-static int kb_line_end(int line) {
-  if (line + 1 >= s_kb_line_count) {
-    return (int)strlen(s_kb_draft);
-  }
-  int end = s_kb_line_start[line + 1];
-  return s_kb_draft[end - 1] == '\n' ? end - 1 : end;
-}
-
-// Keeps the cursor line inside the field and sizes the field to the text. When
-// the field grows or shrinks the chat above is re-laid out; the keys stay put.
-static void kb_update_cursor_view(void) {
-  // As many lines as fit above the strip while leaving a sliver of chat (2 on Round 2).
-  int room = layer_get_bounds(s_messages_root).size.h - (ROUND_UI ? KB_ROUND_BOTTOM_GAP : 0) -
-             kb_keys_block_height() - KB_STRIP_H - KB_INPUT_TOP_GAP - KB_INPUT_BOTTOM_GAP -
-             (KB_FIELD_PAD * 2) - KB_MIN_CHAT_H;
-  int visible = PG_MAX(1, PG_MIN((int)s_kb_line_count, PG_MIN(KB_MAX_LINES, room / KB_LINE_H)));
-  int line = kb_line_of(s_kb_cursor);
-  int first = PG_MIN((int)s_kb_first_line, s_kb_line_count - visible);
-  if (line < first) {
-    first = line;
-  } else if (line >= first + visible) {
-    first = line - visible + 1;
-  }
-  s_kb_first_line = (uint8_t)first;
-  if (visible != s_kb_visible_lines) {
-    s_kb_visible_lines = (uint8_t)visible;
-    if (s_touch_keyboard_open && s_messages_root) {
-      recalc_message_layout();
-      set_chat_scroll_offset(s_chat_content_height, false);
-    }
-  }
-}
-
-static bool kb_is_letter(char c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-// The word that ends at the cursor, as plain letters and apostrophes. False
-// when the cursor is mid-word or next to digits / non-ASCII text.
-static bool kb_word_before_cursor(int *start) {
-  int end = s_kb_cursor;
-  char after = s_kb_draft[end];
-  if (kb_is_letter(after) || after == '\'' || (unsigned char)after >= 0x80) {
-    return false;
-  }
-  int first = end;
-  while (first > 0 && (kb_is_letter(s_kb_draft[first - 1]) || s_kb_draft[first - 1] == '\'')) {
-    first--;
-  }
-  while (first < end && s_kb_draft[first] == '\'') {
-    first++;  // an opening quote is not part of the word
-  }
-  if (first == end || end - first >= KB_WORD_MAX) {
-    return false;
-  }
-  char before = first > 0 ? s_kb_draft[first - 1] : ' ';
-  if ((before >= '0' && before <= '9') || (unsigned char)before >= 0x80) {
-    return false;
-  }
-  *start = first;
-  return true;
-}
-
-// Gives the lowercase `word` the letter case of `typed`: Teh -> The, TEH -> THE.
-static void kb_match_case(const char *typed, char *word) {
-  int letters = 0;
-  int upper = 0;
-  for (const char *c = typed; *c; c++) {
-    if (kb_is_letter(*c)) {
-      letters++;
-      upper += *c <= 'Z';
-    }
-  }
-  bool all_caps = letters >= 2 && upper == letters;
-  bool first_cap = typed[0] >= 'A' && typed[0] <= 'Z';
-  for (char *c = word; *c; c++) {
-    if ((all_caps || (first_cap && c == word)) && *c >= 'a' && *c <= 'z') {
-      *c = (char)(*c - 'a' + 'A');
-    }
-  }
-}
-
-static void kb_clear_strip(void) {
-  memset(s_kb_sugg, 0, sizeof(s_kb_sugg));
-}
-
-// Copies the word draft[start, cursor) to `typed` and its lowercase form to `lower`.
-static void kb_copy_word(int start, char *typed, char *lower) {
-  int length = s_kb_cursor - start;
-  memcpy(typed, s_kb_draft + start, length);
-  typed[length] = '\0';
-  for (int i = 0; i <= length; i++) {
-    lower[i] = (typed[i] >= 'A' && typed[i] <= 'Z') ? (char)(typed[i] - 'A' + 'a') : typed[i];
-  }
-}
-
-// Completions for the word being typed.
-static void kb_refresh_strip(void) {
-  kb_clear_strip();
-  int start;
-  if (!s_kb_words_ready || !kb_word_before_cursor(&start)) {
-    return;
-  }
-  char typed[KB_WORD_MAX];
-  char prefix[KB_WORD_MAX];
-  kb_copy_word(start, typed, prefix);
-  char found[KB_SUGGESTIONS][KB_WORD_MAX];
-  int count = kb_words_complete(prefix, found, KB_SUGGESTIONS);
-  for (int i = 0; i < count && i < KB_SUGGESTIONS; i++) {
-    copy_cstr(s_kb_sugg[i], KB_WORD_MAX, found[i]);
-    kb_match_case(typed, s_kb_sugg[i]);
-  }
-}
-
-// The text changed in a way that is not an autocorrect or a swipe.
-static void kb_layout_changed(void) {
-  kb_wrap();
-  kb_update_cursor_view();
-  kb_update_auto_shift();
-  kb_dirty();
-}
-
-static void kb_edited(void) {
-  s_kb_auto_sp = -1;
-  s_kb_strip_mode = KbStripWords;
-  kb_layout_changed();
-}
-
-static void kb_draft_changed(void) {
-  kb_edited();
-  kb_refresh_strip();
-}
-
-// The cursor moved without an edit. The strip is refreshed once the finger lifts.
-static void kb_cursor_moved(void) {
-  s_kb_auto_sp = -1;
-  s_kb_skip_ac_start = -1;
-  s_kb_strip_mode = KbStripWords;
-  kb_clear_strip();
-  kb_update_cursor_view();
-  kb_update_auto_shift();
-  kb_dirty();
-}
-
-// Replaces draft[start, start + old_len) with text; false (draft untouched)
-// when it would not fit.
-static bool kb_replace(int start, int old_len, const char *text) {
-  int len = (int)strlen(s_kb_draft);
-  int add = (int)strlen(text);
-  if (len - old_len + add + 1 > (int)TOUCH_KEYBOARD_MAX_TEXT) {
-    show_status("Message full");
-    vibes_short_pulse();
-    return false;
-  }
-  memmove(s_kb_draft + start + add, s_kb_draft + start + old_len, len - start - old_len + 1);
-  memcpy(s_kb_draft + start, text, add);
-  return true;
-}
-
-static bool kb_insert(const char *text) {
-  if (!kb_replace(s_kb_cursor, 0, text)) {
-    return false;
-  }
-  s_kb_cursor = (uint16_t)(s_kb_cursor + strlen(text));
-  return true;
-}
-
-// Punctuation typed right after an automatic space takes the space back.
-static void kb_take_back_space(char ch) {
-  int pos = s_kb_cursor;
-  if (pos == s_kb_auto_sp && s_kb_draft[pos - 1] == ' ' && strchr(".,!?;:)'\"", ch) &&
-      kb_replace(pos - 1, 1, "")) {
-    s_kb_cursor = (uint16_t)(pos - 1);
-    s_kb_skip_ac_start = s_kb_rep_start;  // the word before it was entered on purpose
-  }
-}
-
-// A space after a space that followed a word becomes ". ".
-static bool kb_double_space(void) {
-  int pos = s_kb_cursor;
-  if (pos < 2 || s_kb_draft[pos - 1] != ' ') {
-    return false;
-  }
-  char before = s_kb_draft[pos - 2];
-  return (kb_is_letter(before) || (before >= '0' && before <= '9') || strchr("\"')]}", before)) &&
-         kb_replace(pos - 1, 1, ". ");
-}
-
-static void kb_type_char(char ch) {
-  kb_take_back_space(ch);
-  if (!s_touch_keyboard_symbols && s_touch_keyboard_shift && ch >= 'a' && ch <= 'z') {
-    ch = (char)(ch - 'a' + 'A');
-  }
-  char text[2] = {ch, '\0'};
-  kb_insert(text);
-  if (!s_kb_caps_lock && !s_touch_keyboard_symbols) {
-    s_touch_keyboard_shift = false;
-  }
-  kb_draft_changed();
-}
-
-static bool kb_is_terminator(char ch) {
-  return ch == ' ' || (ch && strchr(".,!?;:)", ch));
-}
-
-// A lone "i" (also i'm, i'll...) is always "I", with or without the word engine.
-static void kb_capitalise_i(char *word) {
-  if (word[0] == 'i' && (word[1] == '\0' || word[1] == '\'')) {
-    word[0] = 'I';
-  }
-}
-
-// Corrects the word before the cursor (case kept: Teh -> The, TEH -> THE,
-// i'm -> I'm). Returns true when the text changed; the original goes in the
-// first strip slot, where a tap undoes the correction.
-static bool kb_autocorrect_word(int start) {
-  char typed[KB_WORD_MAX];
-  char lower[KB_WORD_MAX];
-  char fixed[KB_WORD_MAX];
-  kb_copy_word(start, typed, lower);
-  if (s_kb_words_ready && kb_words_correct(lower, fixed, sizeof(fixed))) {
-    kb_match_case(typed, fixed);
-  } else {
-    copy_cstr(fixed, sizeof(fixed), typed);
-  }
-  kb_capitalise_i(fixed);
-  int length = s_kb_cursor - start;
-  if (strcmp(fixed, typed) == 0 || !kb_replace(start, length, fixed)) {
-    return false;
-  }
-  kb_clear_strip();
-  copy_cstr(s_kb_sugg[0], KB_WORD_MAX, typed);
-  s_kb_rep_start = (uint16_t)start;
-  s_kb_rep_len = (uint16_t)strlen(fixed);
-  s_kb_cursor = (uint16_t)(start + s_kb_rep_len);
-  return true;
-}
-
-// Types a character that ends a word, autocorrecting that word first.
-static void kb_type_terminator(char ch) {
-  if (ch == ' ' && kb_double_space()) {
-    s_kb_cursor++;
-    kb_draft_changed();
-    return;
-  }
-  kb_take_back_space(ch);
-  int start;
-  bool corrected = kb_word_before_cursor(&start) && start != s_kb_skip_ac_start &&
-                   kb_autocorrect_word(start);
-  s_kb_skip_ac_start = -1;
-  char text[2] = {ch, '\0'};
-  kb_insert(text);
-  kb_edited();
-  if (corrected) {
-    s_kb_strip_mode = KbStripUndo;  // backspace undoes it as well
-  } else {
-    kb_refresh_strip();
-  }
-}
-
-// Puts a space after the word just entered (or steps over the one already there).
-// The caller marks it with s_kb_auto_sp once the edit is done.
-static void kb_auto_space(void) {
-  if (s_kb_draft[s_kb_cursor] == ' ') {
-    s_kb_cursor++;
-  } else {
-    kb_insert(" ");
-  }
-}
-
-// Tap on a strip slot: replace the word (or the swiped word) and add a space.
-// In Undo mode slot 0 puts the original word back and leaves the text after it.
-static void kb_apply_suggestion(int slot) {
-  if (!s_kb_sugg[slot][0] || (s_kb_strip_mode == KbStripUndo && slot > 0)) {
-    return;
-  }
-  int start;
-  int old_len;
-  if (s_kb_strip_mode != KbStripWords) {
-    start = s_kb_rep_start;
-    old_len = s_kb_rep_len;
-  } else if (kb_word_before_cursor(&start)) {
-    old_len = s_kb_cursor - start;
-  } else {
-    return;
-  }
-  if (!kb_replace(start, old_len, s_kb_sugg[slot])) {
-    return;
-  }
-  int end = start + (int)strlen(s_kb_sugg[slot]);
-  bool undo = s_kb_strip_mode == KbStripUndo;
-  if (undo) {
-    s_kb_cursor = (uint16_t)(s_kb_cursor + end - (start + old_len));
-    s_kb_skip_ac_start = start;  // do not correct this word again
-  } else {
-    s_kb_cursor = (uint16_t)end;
-    kb_auto_space();
-    s_kb_rep_start = (uint16_t)start;
-  }
-  kb_draft_changed();
-  if (!undo) {
-    s_kb_auto_sp = s_kb_cursor;
-  }
-}
-
-// Deletes one whole character, including multi-byte UTF-8 (emoji in an edit).
-// Right after an autocorrect it first puts the original word back.
-static void kb_delete(void) {
-  if (s_kb_strip_mode == KbStripUndo) {
-    kb_apply_suggestion(0);
-  }
-  if (s_kb_cursor == 0) {
-    return;
-  }
-  // Right after a swipe: the whole word and its space.
-  int start = s_kb_strip_mode == KbStripSwipe ? s_kb_rep_start : kb_prev_char(s_kb_cursor);
-  kb_replace(start, s_kb_cursor - start, "");
-  s_kb_cursor = (uint16_t)start;
-  kb_draft_changed();
-}
-
-// Inserts the best swiped word (a space first when the text before it needs
-// one, and one after it) and offers the alternatives in the strip.
-static void kb_commit_swipe(void) {
-  char found[KB_SUGGESTIONS][KB_WORD_MAX];
-  int count = s_kb_words_ready ? kb_words_swipe(s_kb_swipe_keys, s_kb_swipe_x, s_kb_swipe_y, s_kb_swipe_pts,
-                                                   found, KB_SUGGESTIONS) : 0;
-  if (count <= 0) {
-    show_status("No word found");
-    return;
-  }
-  const char *style = s_kb_caps_lock ? "AA" : (s_touch_keyboard_shift && !s_touch_keyboard_symbols) ? "A" : "a";
-  for (int i = 0; i < count && i < KB_SUGGESTIONS; i++) {
-    kb_match_case(style, found[i]);
-    kb_capitalise_i(found[i]);
-  }
-  char previous = s_kb_cursor > 0 ? s_kb_draft[s_kb_cursor - 1] : ' ';
-  if (previous != ' ' && previous != '\n' && previous != '(' && !kb_insert(" ")) {
-    return;
-  }
-  s_kb_rep_start = s_kb_cursor;
-  s_kb_rep_len = (uint16_t)strlen(found[0]);
-  if (!kb_insert(found[0])) {
-    return;
-  }
-  kb_auto_space();
-  if (!s_kb_caps_lock) {
-    s_touch_keyboard_shift = false;
-  }
-  kb_edited();
-  s_kb_auto_sp = s_kb_cursor;
-  s_kb_strip_mode = KbStripSwipe;
-  kb_clear_strip();
-  for (int i = 0; i < count && i < KB_SUGGESTIONS; i++) {
-    copy_cstr(s_kb_sugg[i], KB_WORD_MAX, found[i]);
-  }
-}
-
-// Moves the cursor to the character nearest a touch in the field.
-static void kb_set_cursor_from_point(GRect bounds, GPoint point) {
-  GRect rect = touch_keyboard_rect_for_bounds(bounds);
-  int rows = point.y - (rect.origin.y + KB_INPUT_TOP_GAP + KB_FIELD_PAD);
-  int line = s_kb_first_line + (rows < 0 ? -1 : rows / KB_LINE_H);
-  line = PG_MAX(0, PG_MIN(line, s_kb_line_count - 1));
-  int start = s_kb_line_start[line];
-  int end = kb_line_end(line);
-  if (line + 1 < s_kb_line_count && end == s_kb_line_start[line + 1]) {
-    end = kb_prev_char(end);  // end of a wrapped line is the start of the next
-  }
-  int field_x;
-  int field_w;
-  kb_field_span(bounds, &field_x, &field_w);
-  int target = point.x - (field_x + 8);
-  int best = start;
-  int best_w = 0;
-  while (best < end) {
-    int next = kb_next_char(best);
-    int w = kb_measure(start, next);
-    if (target < (best_w + w) / 2) {
-      break;
-    }
-    best = next;
-    best_w = w;
-  }
-  if (best != s_kb_cursor) {
-    s_kb_cursor = (uint16_t)best;
-    kb_cursor_moved();
-  }
-}
-
-// Vertical drag in the field: one line per line height of finger travel.
-// The view stays where it is put until the cursor moves or the text changes.
-static void kb_scroll_field(int y) {
-  int lines = (y - s_kb_drag_anchor) / KB_LINE_H;
-  if (lines == 0) {
-    return;
-  }
-  s_kb_drag_anchor += lines * KB_LINE_H;
-  int first = PG_MAX(0, PG_MIN((int)s_kb_first_line - lines, s_kb_line_count - s_kb_visible_lines));
-  if (first != s_kb_first_line) {
-    s_kb_first_line = (uint8_t)first;
-    kb_dirty();
-  }
-}
-
-// Drag along the space bar: one character per KB_SPACE_DRAG_STEP pixels.
-static void kb_space_drag(int x) {
-  int steps = (x - s_kb_drag_anchor) / KB_SPACE_DRAG_STEP;
-  if (steps == 0) {
-    return;
-  }
-  s_kb_drag_anchor += steps * KB_SPACE_DRAG_STEP;
-  for (; steps > 0 && s_kb_cursor < (int)strlen(s_kb_draft); steps--) {
-    s_kb_cursor = (uint16_t)kb_next_char(s_kb_cursor);
-  }
-  for (; steps < 0 && s_kb_cursor > 0; steps++) {
-    s_kb_cursor = (uint16_t)kb_prev_char(s_kb_cursor);
-  }
-  kb_cursor_moved();
-}
-
-// Held long enough, delete takes whole words (back to the start of the previous one).
-static void kb_delete_word(void) {
-  int start = s_kb_cursor;
-  while (start > 0 && s_kb_draft[start - 1] == ' ') {
-    start--;
-  }
-  while (start > 0 && s_kb_draft[start - 1] != ' ') {
-    start--;
-  }
-  kb_replace(start, s_kb_cursor - start, "");
-  s_kb_cursor = (uint16_t)start;
-  kb_draft_changed();
-}
-
-static void kb_cancel_repeat(void) {
-  cancel_timer(&s_kb_repeat_timer);
-}
-
-static void kb_repeat_callback(void *context) {
-  s_kb_repeat_timer = NULL;
-  if (!s_touch_keyboard_open || !s_kb_press_active || s_kb_pressed.kind != KeyDelete ||
-      s_kb_cursor == 0) {
-    return;
-  }
-  if (++s_kb_repeats > KB_WORD_DELETE_AFTER) {
-    kb_delete_word();
-  } else {
-    kb_delete();
-  }
-  s_kb_repeat_timer = app_timer_register(KB_REPEAT_MS, kb_repeat_callback, NULL);
-}
-
-static void kb_reset_press(void) {
-  kb_cancel_repeat();
-  s_kb_repeats = 0;
-  s_kb_press_active = false;
-  s_kb_pressed.kind = KeyNone;
-  s_kb_pressed.row = -1;
-  s_kb_pressed.index = -1;
-  s_kb_swiping = false;
-  s_kb_swipe_others = 0;
-  s_kb_swipe_keys[0] = '\0';
-  s_kb_swipe_pts = 0;
-  s_kb_trail_count = 0;
-  s_kb_space_drag = false;
-  s_kb_field_scroll = false;
-}
 
 static const char *kb_placeholder(void) {
   switch (s_kb_mode) {
@@ -4282,6 +3361,19 @@ static const char *kb_placeholder(void) {
 
 static const char *kb_send_label(void) {
   return s_kb_mode == KeyboardModeEdit ? "save" : "send";
+}
+
+static void kb_title(char *buffer, size_t size) {
+  int index = s_kb_mode == KeyboardModeReply ? find_message_index_by_id(s_kb_target_id) : -1;
+  if (s_kb_mode == KeyboardModeEdit) {
+    copy_cstr(buffer, size, "Edit");
+  } else if (index >= 0 && s_messages[index].sender[0]) {
+    snprintf(buffer, size, "Reply to %s", s_messages[index].sender);
+  } else if (s_kb_mode == KeyboardModeReply) {
+    copy_cstr(buffer, size, "Reply");
+  } else {
+    copy_cstr(buffer, size, s_current_chat_title);
+  }
 }
 
 static const char *kb_reply_target(void) {
@@ -4324,7 +3416,7 @@ static void kb_save_retry(void *context) {
 }
 
 // The phone sends the Telegram draft of the open chat (also when it changes on another device).
-// A draft being typed here wins; otherwise the draft is loaded, but the keyboard stays shut.
+// A draft being typed here wins; otherwise the draft is loaded, into the keyboard if it is up.
 static void touch_keyboard_draft_received(DictionaryIterator *iter) {
   const char *chat_id = tuple_cstring(iter, MESSAGE_KEY_ChatId);
   const char *text = tuple_cstring(iter, MESSAGE_KEY_Text);
@@ -4337,29 +3429,10 @@ static void touch_keyboard_draft_received(DictionaryIterator *iter) {
   s_kb_mode = reply_to[0] ? KeyboardModeReply : KeyboardModeCompose;
   copy_cstr(s_kb_target_id, sizeof(s_kb_target_id), reply_to);
   copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, text);
-  s_kb_cursor = (uint16_t)strlen(s_kb_draft);
   s_kb_synced = kb_draft_hash(s_kb_draft, reply_to);
-  if (s_touch_keyboard_open) {
-    kb_draft_changed();
+  if (s_keyboard_window) {
+    keyboard_window_set_text(s_keyboard_window, s_kb_draft);
   } else {
-    mark_messages_dirty();
-  }
-}
-
-static void close_touch_keyboard(void) {
-  kb_reset_press();
-  if (!s_touch_keyboard_open) {
-    return;
-  }
-  // The draft is kept, so reopening the keyboard picks up where you left off.
-  s_touch_keyboard_open = false;
-  kb_save_draft(true);
-  if (s_kb_words_ready) {
-    kb_words_deinit();  // the word lists are only held while typing
-    s_kb_words_ready = false;
-  }
-  if (s_messages_root) {
-    recalc_message_layout();
     mark_messages_dirty();
   }
 }
@@ -4367,66 +3440,20 @@ static void close_touch_keyboard(void) {
 // Forget the draft entirely (after sending, or when leaving the chat, once Telegram has it).
 static void reset_touch_keyboard(void) {
   kb_save_draft(true);
-  close_touch_keyboard();
   s_kb_synced = 0;
   s_kb_draft[0] = '\0';
   s_kb_target_id[0] = '\0';
   s_kb_mode = KeyboardModeCompose;
-  s_kb_cursor = 0;
-  s_kb_line_count = 1;
-  s_kb_first_line = 0;
-  s_kb_visible_lines = 1;
-  s_kb_skip_ac_start = -1;
-  s_kb_strip_mode = KbStripWords;
-  kb_clear_strip();
-  s_kb_caps_lock = false;
-  s_touch_keyboard_symbols = false;
-  s_touch_keyboard_shift = false;
 }
 
-static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const char *initial_text) {
-  if (!touch_keyboard_supported() || s_view_state != ViewStateChat || !s_messages_root) {
-    return;
-  }
-  if (mode == KeyboardModeCompose && s_kb_draft[0]) {
-    // "New message" / "Keyboard" resumes whatever you were typing.
-    mode = s_kb_mode;
-    target_id = s_kb_target_id[0] ? s_kb_target_id : NULL;
-  }
-  bool same_target = mode == s_kb_mode &&
-                     strcmp(s_kb_target_id, target_id ? target_id : "") == 0;
-  if (!same_target) {
-    // Different conversation target: start fresh (edits start from the message text).
-    s_kb_draft[0] = '\0';
-    s_kb_cursor = 0;
-  }
-  s_kb_mode = mode;
-  copy_cstr(s_kb_target_id, sizeof(s_kb_target_id), target_id);
-  if (initial_text && !s_kb_draft[0]) {
-    copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, initial_text);
-    s_kb_cursor = (uint16_t)strlen(s_kb_draft);
-  }
-  s_kb_cursor = (uint16_t)PG_MIN((int)s_kb_cursor, (int)strlen(s_kb_draft));
-  s_touch_keyboard_symbols = false;
-  s_kb_caps_lock = false;
-  s_touch_keyboard_shift = false;
-  s_kb_skip_ac_start = -1;
-  s_kb_strip_mode = KbStripWords;
-  kb_reset_press();
-  kb_wrap();
-  kb_update_cursor_view();  // sizes the field before the chat is laid out
-  s_touch_keyboard_open = true;
-  if (!s_kb_words_ready) {
-    kb_words_init();
-    s_kb_words_ready = true;
-  }
-  kb_update_auto_shift();
-  kb_refresh_strip();
-  show_status(mode == KeyboardModeEdit ? "Edit message" : mode == KeyboardModeReply ? "Reply" :
-                                                                                       "Type message");
-  recalc_message_layout();
-  set_chat_scroll_offset(s_chat_content_height, true);
-  mark_messages_dirty();
+static void kb_changed(const char *text, void *context) {
+  copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, text);
+}
+
+// Back: the draft is kept, so reopening the keyboard picks up where you left off.
+static void kb_cancelled(void *context) {
+  s_keyboard_window = NULL;
+  kb_save_draft(true);
 }
 
 static void kb_mark_pending_failed(void) {
@@ -4440,9 +3467,8 @@ static void kb_mark_pending_failed(void) {
     // The failed bubble still holds the text, so it comes back as the draft.
     if (!s_kb_draft[0]) {
       copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, text);
-      s_kb_cursor = (uint16_t)strlen(s_kb_draft);
-      if (s_touch_keyboard_open) {
-        kb_draft_changed();
+      if (s_keyboard_window) {
+        keyboard_window_set_text(s_keyboard_window, s_kb_draft);
       }
     }
   }
@@ -4478,41 +3504,29 @@ static void touch_keyboard_send_result(bool ok) {
   }
 }
 
-static void kb_trim_trailing_spaces(char *text) {
-  size_t len = strlen(text);
-  while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\n')) {
-    text[--len] = '\0';
-  }
-}
-
-static void kb_send(void) {
-  char text[TOUCH_KEYBOARD_MAX_TEXT];
-  copy_cstr(text, sizeof(text), s_kb_draft);
-  kb_trim_trailing_spaces(text);
-  if (!text[0]) {
-    show_status("Type a message first");
-    return;
-  }
-
+// Send or save. Returning false while the outbox is busy keeps the keyboard and its text.
+static bool kb_submitted(const char *text, void *context) {
   if (s_kb_mode == KeyboardModeEdit) {
     if (!s_kb_target_id[0]) {
       show_status("No edit target");
-      return;
+      return false;
     }
     show_status("Editing...");
     if (!send_command("edit_message", s_current_chat_id, text, NULL, s_kb_target_id)) {
-      return;  // Busy: keep the keyboard open so nothing is lost.
+      return false;
     }
+    s_keyboard_window = NULL;  // the package closes it now
     reset_touch_keyboard();
-    return;
+    return true;
   }
 
   const char *reply_to = (s_kb_mode == KeyboardModeReply && s_kb_target_id[0]) ? s_kb_target_id : NULL;
   show_status("Sending...");
   if (!send_command("send_message", s_current_chat_id, text, reply_to, NULL)) {
-    return;  // Busy: keep the draft and keyboard so the user can tap send again.
+    return false;
   }
 
+  s_keyboard_window = NULL;
   s_kb_awaiting_send = true;
   s_kb_draft[0] = '\0';  // the phone clears the Telegram draft itself
   s_kb_synced = 0;
@@ -4535,513 +3549,47 @@ static void kb_send(void) {
     set_chat_scroll_offset(s_chat_content_height, true);
     mark_messages_dirty();
   }
-}
-
-static void kb_activate(KeyHit hit) {
-  switch (hit.kind) {
-    case KeyChar:
-      if (kb_is_terminator(hit.ch)) {
-        kb_type_terminator(hit.ch);
-      } else {
-        kb_type_char(hit.ch);
-      }
-      return;
-    case KeySpace:
-      kb_type_terminator(' ');
-      return;
-    case KeySuggestion:
-      kb_apply_suggestion(hit.index);
-      return;
-    case KeyShift: {
-      uint32_t now = kb_now_ms();
-      if (s_touch_keyboard_symbols) {
-        s_touch_keyboard_shift = !s_touch_keyboard_shift;  // second symbols page
-      } else if (s_kb_caps_lock) {
-        s_kb_caps_lock = false;
-        s_touch_keyboard_shift = false;
-      } else if (s_touch_keyboard_shift && now - s_kb_last_shift_ms < KB_DOUBLE_TAP_MS) {
-        s_kb_caps_lock = true;  // double-tap shift = caps lock
-      } else {
-        s_touch_keyboard_shift = !s_touch_keyboard_shift;
-      }
-      s_kb_last_shift_ms = now;
-      kb_dirty();
-      return;
-    }
-    case KeySymbols:
-      s_touch_keyboard_symbols = !s_touch_keyboard_symbols;
-      s_touch_keyboard_shift = false;
-      s_kb_caps_lock = false;
-      kb_update_auto_shift();
-      kb_dirty();
-      return;
-    case KeySend:
-      kb_send();
-      return;
-    case KeyDelete:
-    case KeyText:
-    case KeyNone:
-      return;
-  }
-}
-
-static void draw_touch_keyboard_key(GContext *ctx, GRect rect, const char *label, bool pressed,
-                                    bool special, bool accent) {
-  GColor fill = pressed ? APP_COLOR : accent ? APP_COLOR : special ? GColorLightGray : GColorWhite;
-  GColor text = (pressed || accent) ? GColorWhite : GColorBlack;
-  if (pressed && accent) {
-    fill = GColorPictonBlue;
-  }
-  graphics_context_set_fill_color(ctx, fill);
-  graphics_fill_rect(ctx, rect, 3, GCornersAll);
-  graphics_context_set_text_color(ctx, text);
-  GFont font = fonts_get_system_font(strlen(label) > 1 ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
-  int text_y = rect.origin.y + (strlen(label) > 1 ? 2 : -2);
-  graphics_draw_text(ctx, label, font, GRect(rect.origin.x, text_y, rect.size.w, rect.size.h),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-}
-
-// Shift is a drawn up arrow: outline when off, filled when on, with a bar
-// underneath for caps lock. Fonts can't be relied on for an arrow glyph.
-static void kb_draw_shift_arrow(GContext *ctx, GRect rect, GColor color, bool filled, bool caps) {
-  int cx = rect.origin.x + rect.size.w / 2;
-  int size = PG_MIN(rect.size.w - 4, rect.size.h - 6);
-  int half = PG_MAX(3, size / 2);
-  int top = rect.origin.y + (rect.size.h - size) / 2 - (caps ? 1 : 0);
-  int mid = top + half;
-  int stem_w = PG_MAX(2, half / 2);
-  int bottom = top + size - (caps ? 2 : 0);
-  GPoint points[7] = {
-    {cx, top},
-    {cx + half, mid},
-    {cx + stem_w, mid},
-    {cx + stem_w, bottom},
-    {cx - stem_w, bottom},
-    {cx - stem_w, mid},
-    {cx - half, mid}
-  };
-  GPathInfo info = {7, points};
-  GPath *path = gpath_create(&info);
-  if (!path) {
-    return;
-  }
-  graphics_context_set_fill_color(ctx, color);
-  graphics_context_set_stroke_color(ctx, color);
-  if (filled) {
-    gpath_draw_filled(ctx, path);
-  }
-  gpath_draw_outline(ctx, path);
-  gpath_destroy(path);
-  if (caps) {
-    graphics_fill_rect(ctx, GRect(cx - half + 1, bottom + 2, (half * 2) - 1, 2), 0, GCornerNone);
-  }
-}
-
-static void kb_key_label(KeyHit key, char *buffer, size_t size) {
-  switch (key.kind) {
-    case KeyChar:
-      buffer[0] = key.ch;
-      if (!s_touch_keyboard_symbols && s_touch_keyboard_shift && key.ch >= 'a' && key.ch <= 'z') {
-        buffer[0] = (char)(key.ch - 'a' + 'A');
-      }
-      buffer[1] = '\0';
-      return;
-    case KeyShift:
-      copy_cstr(buffer, size, s_touch_keyboard_symbols ? (s_touch_keyboard_shift ? "123" : "#+=") :
-                              s_kb_caps_lock ? "CAPS" : s_touch_keyboard_shift ? "SHIFT" : "shift");
-      return;
-    case KeyDelete:
-      copy_cstr(buffer, size, "del");
-      return;
-    case KeySymbols:
-      copy_cstr(buffer, size, s_touch_keyboard_symbols ? "ABC" : "123");
-      return;
-    case KeySpace:
-      copy_cstr(buffer, size, "space");
-      return;
-    case KeySend:
-      copy_cstr(buffer, size, kb_send_label());
-      return;
-    case KeyText:
-    case KeySuggestion:
-    case KeyNone:
-      break;
-  }
-  buffer[0] = '\0';
-}
-
-// Big preview of the key under your finger, drawn well above it so the finger
-// doesn't hide it: a keyboard-coloured rounded square with a tapered tail
-// pointing down toward the key. It follows the finger while sliding.
-#define KB_PREVIEW_W 36
-#define KB_PREVIEW_H 40
-#define KB_PREVIEW_GAP 48
-#define KB_PREVIEW_TAIL 12
-
-static void kb_draw_key_preview(GContext *ctx, GRect bounds, GRect key_rect, KeyHit key) {
-  char label[2] = {key.ch, '\0'};
-  if (!s_touch_keyboard_symbols && s_touch_keyboard_shift && key.ch >= 'a' && key.ch <= 'z') {
-    label[0] = (char)(key.ch - 'a' + 'A');
-  }
-  int key_cx = key_rect.origin.x + key_rect.size.w / 2;
-  int head_bottom = key_rect.origin.y - KB_PREVIEW_GAP;
-  int head_top = PG_MAX(2, head_bottom - KB_PREVIEW_H);
-  head_bottom = head_top + KB_PREVIEW_H;
-
-  // Keep the bubble on screen (inside the circle on Round 2).
-  int span_x;
-  int span_w;
-  kb_span(bounds, head_top, head_bottom, &span_x, &span_w);
-  int head_x = key_cx - KB_PREVIEW_W / 2;
-  head_x = PG_MAX(span_x, PG_MIN(head_x, span_x + span_w - KB_PREVIEW_W));
-  GRect head = GRect(head_x, head_top, KB_PREVIEW_W, KB_PREVIEW_H);
-
-  // Tail: tapers from the bottom of the square toward the pressed key.
-  int tail_cx = PG_MAX(head.origin.x + 8, PG_MIN(key_cx, head.origin.x + KB_PREVIEW_W - 8));
-  GPoint tail_points[3] = {
-    {tail_cx - 9, head_bottom - 2},
-    {tail_cx + 9, head_bottom - 2},
-    {tail_cx, head_bottom + KB_PREVIEW_TAIL}
-  };
-  GPathInfo tail_info = {3, tail_points};
-  GPath *tail = gpath_create(&tail_info);
-
-  // Outline in the keyboard's dark grey, then the white key face.
-  graphics_context_set_fill_color(ctx, GColorDarkGray);
-  graphics_fill_rect(ctx, grect_inset(head, GEdgeInsets(-2)), 8, GCornersAll);
-  if (tail) {
-    graphics_context_set_stroke_color(ctx, GColorDarkGray);
-    graphics_context_set_stroke_width(ctx, 3);
-    gpath_draw_outline(ctx, tail);
-    graphics_context_set_stroke_width(ctx, 1);
-  }
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_rect(ctx, head, 6, GCornersAll);
-  if (tail) {
-    gpath_draw_filled(ctx, tail);
-    gpath_destroy(tail);
-  }
-  // Accent bar ties it to the pressed-key colour.
-  graphics_context_set_fill_color(ctx, APP_COLOR);
-  graphics_fill_rect(ctx, GRect(head.origin.x + 6, head.origin.y + head.size.h - 5, head.size.w - 12, 2),
-                     0, GCornerNone);
-
-  graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                     GRect(head.origin.x, head.origin.y + 1, head.size.w, head.size.h - 6),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-}
-
-// Text field: the visible lines of the draft and the cursor.
-static void kb_draw_field(GContext *ctx, GRect bounds, GRect keyboard_rect) {
-  int span_x;
-  int span_w;
-  kb_field_span(bounds, &span_x, &span_w);
-  GRect field = GRect(span_x, keyboard_rect.origin.y + KB_INPUT_TOP_GAP, span_w, kb_field_height());
-  int radius = (KB_LINE_H / 2) + KB_FIELD_PAD;
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_rect(ctx, field, radius, GCornersAll);
-  graphics_context_set_stroke_color(ctx, APP_COLOR);
-  graphics_draw_round_rect(ctx, field, radius);
-  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
-  int text_x = field.origin.x + 8;
-  int text_w = field.size.w - 16;
-  if (!s_kb_draft[0]) {
-    graphics_context_set_text_color(ctx, GColorDarkGray);
-    graphics_draw_text(ctx, kb_placeholder(), font,
-                       GRect(text_x, field.origin.y + KB_FIELD_PAD - 3, text_w, KB_LINE_H + 4),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    return;
-  }
-  graphics_context_set_text_color(ctx, GColorBlack);
-  for (int row = 0; row < s_kb_visible_lines && s_kb_first_line + row < s_kb_line_count; row++) {
-    int line = s_kb_first_line + row;
-    int start = s_kb_line_start[line];
-    int end = kb_line_end(line);
-    if (end <= start) {
-      continue;
-    }
-    char saved = s_kb_draft[end];
-    s_kb_draft[end] = '\0';  // draw just this line
-    graphics_draw_text(ctx, s_kb_draft + start, font,
-                       GRect(text_x, field.origin.y + KB_FIELD_PAD - 3 + (row * KB_LINE_H), text_w + 8,
-                             KB_LINE_H + 4),
-                       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-    s_kb_draft[end] = saved;
-  }
-  int cursor_line = kb_line_of(s_kb_cursor);
-  int cursor_row = cursor_line - s_kb_first_line;
-  if (cursor_row >= 0 && cursor_row < s_kb_visible_lines) {
-    int cursor_x = text_x + PG_MIN(text_w, kb_measure(s_kb_line_start[cursor_line], s_kb_cursor) + 1);
-    graphics_context_set_fill_color(ctx, APP_COLOR);
-    graphics_fill_rect(ctx, GRect(cursor_x, field.origin.y + KB_FIELD_PAD + (cursor_row * KB_LINE_H) + 2,
-                                  2, KB_LINE_H - 4), 0, GCornerNone);
-  }
-}
-
-// Three suggestion slots between the field and the keys. An accent first slot
-// marks the autocorrect undo (original word) or the swiped word.
-static void kb_draw_strip(GContext *ctx, GRect bounds, GRect keyboard_rect) {
-  int top = kb_strip_top(keyboard_rect);
-  int x;
-  int w;
-  kb_span(bounds, top, top + KB_STRIP_H, &x, &w);
-  for (int slot = 0; slot < KB_SUGGESTIONS; slot++) {
-    if (s_kb_sugg[slot][0]) {
-      int left = x + (w * slot) / KB_SUGGESTIONS;
-      int right = x + (w * (slot + 1)) / KB_SUGGESTIONS;
-      draw_touch_keyboard_key(ctx, GRect(left + 1, top + 1, right - left - 2, KB_STRIP_H - 2),
-                              s_kb_sugg[slot],
-                              s_kb_press_active && s_kb_pressed.kind == KeySuggestion &&
-                              s_kb_pressed.index == slot, false,
-                              slot == 0 && s_kb_strip_mode != KbStripWords);
-    }
-  }
-}
-
-// Fading trail of a swipe: thin and pale where it started, thick near the finger.
-static void kb_draw_trail(GContext *ctx) {
-  for (int i = 1; i < s_kb_trail_count; i++) {
-    graphics_context_set_stroke_color(ctx, i * 2 > s_kb_trail_count ? APP_COLOR : GColorVividCerulean);
-    graphics_context_set_stroke_width(ctx, 2 + (i * 3) / s_kb_trail_count);
-    graphics_draw_line(ctx, s_kb_trail[i - 1], s_kb_trail[i]);
-  }
-  graphics_context_set_stroke_width(ctx, 1);
-}
-
-static void draw_touch_keyboard(GContext *ctx, GRect bounds) {
-  GRect keyboard_rect = touch_keyboard_rect_for_bounds(bounds);
-  graphics_context_set_fill_color(ctx, GColorDarkGray);
-  graphics_fill_rect(ctx, GRect(0, keyboard_rect.origin.y, bounds.size.w,
-                                bounds.size.h - keyboard_rect.origin.y), 0, GCornerNone);
-
-  kb_draw_field(ctx, bounds, keyboard_rect);
-  kb_draw_strip(ctx, bounds, keyboard_rect);
-
-  // Keys
-  char label[8];
-  for (int row = 0; row < KB_ROWS; row++) {
-    int count = kb_row_key_count(row);
-    for (int i = 0; i < count; i++) {
-      KeyHit key = kb_key_at(row, i);
-      bool pressed = s_kb_press_active && kb_hit_equal(key, s_kb_pressed);
-      bool special = key.kind != KeyChar && key.kind != KeySpace;
-      bool accent = key.kind == KeySend ||
-                    (key.kind == KeyShift && !s_touch_keyboard_symbols &&
-                     (s_touch_keyboard_shift || s_kb_caps_lock));
-      GRect key_rect = kb_key_rect(bounds, keyboard_rect, row, i);
-      if (key.kind == KeyShift && !s_touch_keyboard_symbols) {
-        draw_touch_keyboard_key(ctx, key_rect, "", pressed, special, accent);
-        kb_draw_shift_arrow(ctx, key_rect, (pressed || accent) ? GColorWhite : GColorBlack,
-                            s_touch_keyboard_shift || s_kb_caps_lock, s_kb_caps_lock);
-        continue;
-      }
-      kb_key_label(key, label, sizeof(label));
-      draw_touch_keyboard_key(ctx, key_rect, label, pressed, special, accent);
-    }
-  }
-
-  if (s_kb_press_active && s_kb_pressed.kind == KeyChar) {
-    kb_draw_key_preview(ctx, bounds, kb_key_rect(bounds, keyboard_rect, s_kb_pressed.row,
-                                                 s_kb_pressed.index), s_kb_pressed);
-  }
-  if (s_kb_swiping) {
-    kb_draw_trail(ctx);
-  }
-}
-
-static bool kb_is_swipe_letter(KeyHit hit) {
-  return hit.kind == KeyChar && hit.ch >= 'a' && hit.ch <= 'z' && !s_touch_keyboard_symbols;
-}
-
-// Records a finger position for the word engine, in its units: 8 per half key
-// across the letter rows' span (works on the round layout too), 16 per row.
-static void kb_swipe_add_point(GRect bounds, GPoint point) {
-  GRect keyboard_rect = touch_keyboard_rect_for_bounds(bounds);
-  int rows_top = kb_row_top(keyboard_rect, 0);
-  int y = ((point.y - rows_top) * 16) / KB_ROW_H;
-  y = PG_MAX(0, PG_MIN(47, y));
-  int row_top = kb_row_top(keyboard_rect, y / 16);
-  int x0;
-  int w;
-  kb_span(bounds, row_top, row_top + KB_ROW_H, &x0, &w);
-  int x = w > 0 ? ((point.x - x0) * KB_UNITS * 8) / w : 0;
-  x = PG_MAX(0, PG_MIN(KB_UNITS * 8 - 1, x));
-  int n = s_kb_swipe_pts;
-  if (n > 0) {
-    int dx = x - s_kb_swipe_x[n - 1];
-    int dy = y - s_kb_swipe_y[n - 1];
-    if (dx * dx + dy * dy < 16) {
-      return;  // under a quarter key from the last point
-    }
-    if (n == KB_SWIPE_PTS) {
-      n--;  // full: keep the latest point, so the end of the swipe is never lost
-    }
-  }
-  s_kb_swipe_x[n] = (uint8_t)x;
-  s_kb_swipe_y[n] = (uint8_t)y;
-  s_kb_swipe_pts = (uint8_t)(n + 1);
-}
-
-// Follows a drag that started on a letter: every letter key it crosses joins
-// the swipe path, and crossing KB_SWIPE_OTHER_KEYS other letters makes it a
-// swipe rather than a slide to a neighbouring key. Samples between two touch
-// events so a fast drag does not skip keys.
-static void kb_swipe_track(GRect bounds, GPoint point) {
-  GPoint from = s_kb_last_point;
-  int steps = (PG_MAX(abs(point.x - from.x), abs(point.y - from.y)) / KB_SWIPE_SAMPLE_PX) + 1;
-  for (int i = 1; i <= steps; i++) {
-    GPoint sample = GPoint(from.x + ((point.x - from.x) * i) / steps,
-                           from.y + ((point.y - from.y) * i) / steps);
-    KeyHit hit = kb_hit_test(bounds, sample);
-    kb_swipe_add_point(bounds, sample);
-    size_t used = strlen(s_kb_swipe_keys);
-    if (!kb_is_swipe_letter(hit) || hit.ch == s_kb_swipe_keys[used - 1]) {
-      continue;
-    }
-    if (used + 1 >= sizeof(s_kb_swipe_keys)) {
-      used--;  // full: keep the latest key, so the end of the swipe is never lost
-    }
-    s_kb_swipe_others += strchr(s_kb_swipe_keys, hit.ch) == NULL;  // a key not crossed before
-    s_kb_swipe_keys[used] = hit.ch;
-    s_kb_swipe_keys[used + 1] = '\0';
-  }
-  if (!s_kb_swiping && s_kb_swipe_others >= KB_SWIPE_OTHER_KEYS) {
-    s_kb_swiping = true;
-    s_kb_pressed.kind = KeyNone;  // no key preview while swiping
-  }
-  s_kb_last_point = point;
-  GPoint last = s_kb_trail[s_kb_trail_count - 1];
-  if (abs(point.x - last.x) + abs(point.y - last.y) < 3) {
-    return;
-  }
-  if (s_kb_trail_count == KB_TRAIL_POINTS) {
-    memmove(s_kb_trail, s_kb_trail + 1, (KB_TRAIL_POINTS - 1) * sizeof(GPoint));
-    s_kb_trail_count--;
-  }
-  s_kb_trail[s_kb_trail_count++] = point;
-  if (s_kb_swiping) {
-    kb_dirty();
-  }
-}
-
-// Slide to correct: the highlight follows the finger onto a neighbouring key,
-// but only once it is clearly inside it, so a rolling fingertip does not flip keys.
-static void kb_slide(GRect bounds, GPoint point, KeyHit hit) {
-  if (hit.kind != KeyChar || kb_hit_equal(hit, s_kb_pressed)) {
-    return;
-  }
-  GRect pressed_rect = grect_inset(kb_key_rect(bounds, touch_keyboard_rect_for_bounds(bounds),
-                                               s_kb_pressed.row, s_kb_pressed.index),
-                                   GEdgeInsets(-KB_SLIDE_HOLD));
-  if (!grect_contains_point(&pressed_rect, &point)) {
-    s_kb_pressed = hit;
-    kb_dirty();
-  }
-}
-
-// Keyboard part of touch handling. Returns true when the keyboard used the event.
-static bool kb_handle_touch(const TouchEvent *event, GRect bounds, GPoint point) {
-  if (!s_touch_keyboard_open) {
-    return false;
-  }
-  GRect keyboard_rect = touch_keyboard_rect_for_bounds(bounds);
-  bool in_keyboard = point.y >= keyboard_rect.origin.y;
-  if (!in_keyboard && !s_kb_press_active) {
-    return false;  // Above the keyboard: scroll the chat like normal.
-  }
-
-  KeyHit hit = kb_hit_test(bounds, point);
-  switch (event->type) {
-    case TouchEvent_Touchdown:
-      kb_reset_press();
-      s_kb_press_active = hit.kind != KeyNone;
-      s_kb_pressed = hit;
-      s_kb_last_point = point;
-      if (hit.kind == KeyDelete) {
-        kb_delete();
-        s_kb_repeat_timer = app_timer_register(KB_REPEAT_DELAY_MS, kb_repeat_callback, NULL);
-      } else if (hit.kind == KeyText) {
-        s_kb_drag_anchor = point.y;  // a tap places the cursor on lift, a drag moves or scrolls
-      } else if (hit.kind == KeySpace) {
-        s_kb_drag_anchor = point.x;
-      } else if (kb_is_swipe_letter(hit)) {
-        s_kb_swipe_keys[0] = hit.ch;
-        s_kb_swipe_keys[1] = '\0';
-        s_kb_swipe_pts = 0;
-        kb_swipe_add_point(bounds, point);
-        s_kb_trail[0] = point;
-        s_kb_trail_count = 1;
-      }
-      kb_dirty();
-      break;
-    case TouchEvent_PositionUpdate:
-      if (!s_kb_press_active) {
-        break;
-      }
-      if (s_kb_pressed.kind == KeyText) {
-        if (!s_kb_space_drag) {
-          int dx = point.x - s_kb_last_point.x;
-          int dy = point.y - s_kb_last_point.y;
-          if (abs(dx) < KB_FIELD_DRAG_START && abs(dy) < KB_FIELD_DRAG_START) {
-            break;
-          }
-          s_kb_space_drag = true;
-          s_kb_field_scroll = abs(dy) > abs(dx);
-        }
-        if (s_kb_field_scroll) {
-          kb_scroll_field(point.y);
-        } else {
-          kb_set_cursor_from_point(bounds, point);
-        }
-      } else if (s_kb_pressed.kind == KeySpace) {
-        if (!s_kb_space_drag && abs(point.x - s_kb_drag_anchor) >= KB_SPACE_DRAG_START) {
-          s_kb_space_drag = true;
-        }
-        if (s_kb_space_drag) {
-          kb_space_drag(point.x);
-        }
-      } else if (s_kb_swipe_keys[0]) {
-        kb_swipe_track(bounds, point);
-        if (!s_kb_swiping) {
-          kb_slide(bounds, point, hit);
-        }
-      }
-      break;
-    case TouchEvent_Liftoff: {
-      bool was_active = s_kb_press_active;
-      KeyHit pressed = s_kb_pressed;
-      bool swiped = s_kb_swiping;
-      bool dragged = s_kb_space_drag;
-      if (swiped) {
-        kb_commit_swipe();  // before the reset, which forgets the path
-      }
-      kb_reset_press();
-      if (was_active && !swiped) {
-        if (pressed.kind == KeyText && !dragged) {
-          kb_set_cursor_from_point(bounds, point);
-        }
-        if (pressed.kind == KeyText || (pressed.kind == KeySpace && dragged)) {
-          kb_refresh_strip();
-        } else if (pressed.kind == KeyChar ? hit.kind == KeyChar :
-                   pressed.kind != KeyDelete && kb_hit_equal(hit, pressed)) {
-          kb_activate(pressed);  // a key commits where the highlight is, not where the finger lifted
-        }
-      }
-      kb_dirty();
-      break;
-    }
-  }
   return true;
 }
+
+static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const char *initial_text) {
+  if (!keyboard_is_supported() || s_view_state != ViewStateChat || !s_messages_root ||
+      s_keyboard_window) {
+    return;
+  }
+  if (mode == KeyboardModeCompose && s_kb_draft[0]) {
+    // "New message" / "Keyboard" resumes whatever you were typing.
+    mode = s_kb_mode;
+    target_id = s_kb_target_id[0] ? s_kb_target_id : NULL;
+  }
+  bool same_target = mode == s_kb_mode &&
+                     strcmp(s_kb_target_id, target_id ? target_id : "") == 0;
+  if (!same_target) {
+    // Different conversation target: start fresh (edits start from the message text).
+    s_kb_draft[0] = '\0';
+  }
+  s_kb_mode = mode;
+  copy_cstr(s_kb_target_id, sizeof(s_kb_target_id), target_id);
+  if (initial_text && !s_kb_draft[0]) {
+    copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, initial_text);
+  }
+  char title[48];
+  kb_title(title, sizeof(title));
+  KeyboardConfig config = {
+    .initial_text = s_kb_draft,
+    .placeholder = kb_placeholder(),
+    .title = title,
+    .send_label = kb_send_label(),
+    .max_length = TOUCH_KEYBOARD_MAX_TEXT - 1,
+    .accent = TG_ACCENT,
+    .no_auto_shift = mode == KeyboardModeEdit,
+    .on_submit = kb_submitted,
+    .on_cancel = kb_cancelled,
+    .on_change = kb_changed,
+  };
+  s_keyboard_window = keyboard_window_push(&config);
+}
 #else
-static bool touch_keyboard_supported(void) {
-  return false;
-}
-
-static void close_touch_keyboard(void) {
-}
-
 static void reset_touch_keyboard(void) {
 }
 
@@ -5344,18 +3892,8 @@ static void messages_root_update_proc(Layer *layer, GContext *ctx) {
   if (ROUND_UI) {
     s_round_org = layer_get_frame(layer).origin;
   }
-  int visible_h = visible_message_height(bounds);
-#if TOUCH_KEYBOARD_AVAILABLE
-  // Typing only redraws the keyboard, so skip re-measuring every message.
-  if (!s_kb_redraw_only) {
-    recalc_message_layout();
-  }
-  s_kb_redraw_only = false;
-#else
   recalc_message_layout();
-#endif
-  // The keyboard covers the rest, so only the visible part is painted.
-  draw_chat_background(ctx, GRect(0, 0, bounds.size.w, visible_h));
+  draw_chat_background(ctx, bounds);
 
   if (s_message_count == 0) {
     draw_service_pill(ctx, bounds, bounds.size.h / 2 - 20,
@@ -5373,7 +3911,7 @@ static void messages_root_update_proc(Layer *layer, GContext *ctx) {
     MsgBox *box = &s_box[i];
     int y = s_message_y[i] - s_chat_scroll_offset;
     int h = s_message_h[i];
-    if (y > visible_h) {
+    if (y > bounds.size.h) {
       break;
     }
     bool selected = i == s_selected_message;
@@ -5457,17 +3995,11 @@ static void messages_root_update_proc(Layer *layer, GContext *ctx) {
   }
 
   GRect compose_rect = compose_rect_for_bounds(bounds);
-  if (s_at_newest && !s_touch_keyboard_open &&
+  if (s_at_newest &&
       compose_rect.origin.y < bounds.size.h && compose_rect.origin.y + COMPOSE_BAR_H > 0 &&
       compose_rect.size.w >= COMPOSE_BAR_H * 2) {
     draw_compose_bar(ctx, compose_rect, compose_target_is_selected());
   }
-
-#if TOUCH_KEYBOARD_AVAILABLE
-  if (s_touch_keyboard_open) {
-    draw_touch_keyboard(ctx, bounds);
-  }
-#endif
 }
 
 static void destroy_chat_view(void) {
@@ -7279,10 +5811,10 @@ static int action_item_count(void) {
   switch (s_action_mode) {
     case ActionMenuMain:
       if (!has_selected_message()) {
-        return 4 + (touch_keyboard_supported() ? 1 : 0);
+        return 4 + (keyboard_is_supported() ? 1 : 0);
       }
       return 4 +
-             (s_messages[s_selected_message].outgoing ? (touch_keyboard_supported() ? 2 : 1) : 0) +
+             (s_messages[s_selected_message].outgoing ? (keyboard_is_supported() ? 2 : 1) : 0) +
              (selected_message_has_context() ? 1 : 0) +
              (selected_message_is_truncated() ? 1 : 0);
     case ActionMenuChat:
@@ -7292,7 +5824,7 @@ static int action_item_count(void) {
     case ActionMenuConfirm:
       return 2;
     case ActionMenuReply:
-      return 3 + (touch_keyboard_supported() ? 1 : 0);
+      return 3 + (keyboard_is_supported() ? 1 : 0);
     case ActionMenuReactionGrid:
       return reaction_grid_count();
     case ActionMenuEmojiReplyGrid:
@@ -7475,18 +6007,18 @@ static ActionMenuLevel *native_create_reaction_level(void) {
 }
 
 static ActionMenuLevel *native_create_reply_level(void) {
-  ActionMenuLevel *level = action_menu_level_create(touch_keyboard_supported() ? 4 : 3);
+  ActionMenuLevel *level = action_menu_level_create(keyboard_is_supported() ? 4 : 3);
   if (!level) {
     return NULL;
   }
   native_add_action(level, "Dictate Reply", ActionItemReplyDictate, -1);
   native_add_child(level, native_create_canned_level(true), "Canned Message");
-  if (touch_keyboard_supported()) {
+  if (keyboard_is_supported()) {
     native_add_action(level, "Emoji", ActionItemReplyEmojiGrid, -1);
   } else {
     native_add_child(level, native_create_emoji_level(true), "Emoji");
   }
-  if (touch_keyboard_supported()) {
+  if (keyboard_is_supported()) {
     native_add_action(level, "Type Reply", ActionItemReplyKeyboard, -1);
   }
   return level;
@@ -7501,12 +6033,12 @@ static ActionMenuLevel *native_build_main_level(void) {
   if (!has_selected_message()) {
     native_add_action(level, "Voice", ActionItemCompose, -1);
     native_add_child(level, native_create_canned_level(false), "Canned Message");
-    if (touch_keyboard_supported()) {
+    if (keyboard_is_supported()) {
       native_add_action(level, "Emoji", ActionItemEmojiGrid, -1);
     } else {
       native_add_child(level, native_create_emoji_level(false), "Emoji");
     }
-    if (touch_keyboard_supported()) {
+    if (keyboard_is_supported()) {
       native_add_action(level, "Keyboard", ActionItemKeyboard, -1);
     }
     native_add_action(level, "Go to Bottom", ActionItemGoToBottom, -1);
@@ -7514,7 +6046,7 @@ static ActionMenuLevel *native_build_main_level(void) {
   }
 
   native_add_child(level, native_create_reply_level(), "Reply");
-  if (touch_keyboard_supported()) {
+  if (keyboard_is_supported()) {
     native_add_action(level, "React", ActionItemReactGrid, -1);
   } else {
     native_add_child(level, native_create_reaction_level(), "React");
@@ -7524,7 +6056,7 @@ static ActionMenuLevel *native_build_main_level(void) {
                       ActionItemFullContext, -1);
   }
   if (s_messages[s_selected_message].outgoing) {
-    if (touch_keyboard_supported()) {
+    if (keyboard_is_supported()) {
       native_add_action(level, "Edit by Keyboard", ActionItemEditKeyboard, -1);
       native_add_action(level, "Edit by Voice", ActionItemEdit, -1);
     } else {
@@ -7626,7 +6158,6 @@ static void native_action_menu_did_close(ActionMenu *menu, const ActionMenuItem 
 }
 
 static bool show_native_action_menu(ActionMenuMode mode) {
-  close_touch_keyboard();
   if (s_view_state == ViewStateChat) {
     show_status(s_current_chat_title);
   } else {
@@ -7841,7 +6372,6 @@ static void show_action_window(ActionMenuMode mode) {
     return;
   }
 
-  close_touch_keyboard();
   if (s_view_state == ViewStateChat) {
     show_status(s_current_chat_title);
   } else {
@@ -7851,7 +6381,7 @@ static void show_action_window(ActionMenuMode mode) {
   s_action_selected = 0;
   s_action_window = window_create();
 #if TOUCH_KEYBOARD_AVAILABLE
-  if (touch_keyboard_supported()) {
+  if (keyboard_is_supported()) {
     window_set_touch_bridge_disabled(s_action_window, true);
   }
 #endif
@@ -7984,7 +6514,7 @@ static void main_select_long_click_handler(ClickRecognizerRef recognizer, void *
 // start/end of the loaded messages.
 static bool chat_step(int direction, bool repeating) {
   GRect bounds = layer_get_bounds(s_messages_root);
-  int view_h = visible_message_height(bounds);
+  int view_h = bounds.size.h;
   int step = view_h / 2;
   int margin = 6;
   int offset = s_chat_scroll_offset;
@@ -8118,11 +6648,6 @@ static void main_down_click_handler(ClickRecognizerRef recognizer, void *context
 }
 
 static void main_back_click_handler(ClickRecognizerRef recognizer, void *context) {
-  if (s_touch_keyboard_open) {
-    close_touch_keyboard();
-    show_status(s_current_chat_title);
-    return;
-  }
   if (s_view_state == ViewStateChat) {
     cancel_message_timeout();
     cancel_message_retry();
@@ -8433,7 +6958,6 @@ typedef struct {
   bool dragging;
   bool horizontal;
   bool long_fired;
-  bool keyboard;
   GPoint start;
   GPoint last;
 } TouchGesture;
@@ -8544,7 +7068,7 @@ static int touch_message_at(GPoint point) {
 }
 
 static bool touch_on_compose(GRect bounds, GPoint point) {
-  if (!s_at_newest || s_touch_keyboard_open) {
+  if (!s_at_newest) {
     return false;
   }
   GRect compose = compose_rect_for_bounds(bounds);
@@ -8562,7 +7086,7 @@ static void touch_chat_tap(GRect bounds, GPoint point) {
       start_dictation();
       return;
     }
-    if (touch_keyboard_supported()) {
+    if (keyboard_is_supported()) {
       open_touch_keyboard(KeyboardModeCompose, NULL, NULL);
     } else {
       s_selected_message = s_message_count;
@@ -8573,9 +7097,6 @@ static void touch_chat_tap(GRect bounds, GPoint point) {
   int index = touch_message_at(point);
   if (index < 0) {
     return;
-  }
-  if (s_touch_keyboard_open) {
-    close_touch_keyboard();  // Tapping the chat puts the keyboard away (draft is kept).
   }
   s_user_scrolled_messages = true;
   s_selected_message = index;
@@ -8605,9 +7126,8 @@ static void touch_chat_drag(int dy) {
 
 // After a drag, point the buttons at what's on screen and load what's needed.
 static void touch_chat_drag_end(GRect bounds) {
-  int visible_h = visible_message_height(bounds);
-  int max_offset = PG_MAX(0, s_chat_content_height - visible_h);
-  int center = s_chat_scroll_offset + visible_h / 2;
+  int max_offset = PG_MAX(0, s_chat_content_height - bounds.size.h);
+  int center = s_chat_scroll_offset + bounds.size.h / 2;
   int best = -1;
   int best_distance = 0x7fff;
   for (int i = 0; i < s_message_count; i++) {
@@ -8700,7 +7220,7 @@ static bool touch_full_text_on_top(void) {
 
 static void touch_long_press_callback(void *context) {
   s_long_press_timer = NULL;
-  if (!s_gesture.down || s_gesture.dragging || s_gesture.keyboard) {
+  if (!s_gesture.down || s_gesture.dragging) {
     return;
   }
   if (window_stack_get_top_window() != s_main_window) {
@@ -8719,12 +7239,11 @@ static void touch_long_press_callback(void *context) {
 }
 
 static void touch_handler(const TouchEvent *event, void *context) {
-  if (!event || !touch_keyboard_supported()) {
+  if (!event || !keyboard_is_supported()) {
     return;
   }
   // A touch that only woke the screen shouldn't do anything (PebbleOS 4.32+).
-  if (event->type == TouchEvent_Touchdown && event->non_navigational &&
-      kb_firmware_at_least(4, 32, 0)) {
+  if (event->type == TouchEvent_Touchdown && event->non_navigational) {
     s_gesture.down = false;
     return;
   }
@@ -8738,24 +7257,11 @@ static void touch_handler(const TouchEvent *event, void *context) {
   if (top != s_main_window && !full_text) {
     // System menus and dictation handle their own input.
     touch_cancel_long_press();
-    kb_reset_press();
     s_gesture.down = false;
     return;
   }
 
   GPoint screen = GPoint(event->x, event->y);
-
-  // The keyboard gets first go at touches inside it.
-  if (!full_text && s_view_state == ViewStateChat && s_messages_root) {
-    GRect bounds = layer_get_bounds(s_messages_root);
-    GPoint point = touch_point_in_layer(event, s_messages_root);
-    if ((event->type == TouchEvent_Touchdown || s_gesture.keyboard) &&
-        kb_handle_touch(event, bounds, point)) {
-      s_gesture.keyboard = event->type != TouchEvent_Liftoff;
-      s_gesture.down = false;
-      return;
-    }
-  }
 
   switch (event->type) {
     case TouchEvent_Touchdown:
@@ -8904,6 +7410,14 @@ static void main_window_unload(Window *window) {
 
 static void main_window_appear(Window *window) {
   light_enable(false);
+#if TOUCH_KEYBOARD_AVAILABLE
+  if (keyboard_is_supported()) {
+    // The keyboard window takes the touch service while it is up and drops it when it goes.
+    touch_service_subscribe(touch_handler, NULL);
+    // Pebblegram's own screens use its own gestures instead of PebbleOS's touch navigation.
+    window_set_touch_bridge_disabled(window, true);
+  }
+#endif
 }
 
 static void init(void) {
@@ -8935,13 +7449,10 @@ static void init(void) {
   });
   window_stack_push(s_main_window, true);
 #if TOUCH_KEYBOARD_AVAILABLE
-  if (touch_keyboard_supported()) {
-    touch_service_subscribe(touch_handler, NULL);
+  if (keyboard_is_supported()) {
     // Let PebbleOS's touch navigation drive the pop-up menus (Reply, React,
-    // Canned...). Pebblegram's own screens use its own gestures instead, so
-    // the system bridge is switched off for those windows.
+    // Canned...).
     app_touch_navigation_enable(true);
-    window_set_touch_bridge_disabled(s_main_window, true);
   }
 #endif
   s_startup_wake_timer = app_timer_register(PHONE_WAKE_DELAY_MS, startup_wake_timer_callback, NULL);
@@ -8960,7 +7471,7 @@ static void deinit(void) {
   free_avatar_transfer_buffer();
   free_full_text_body();
 #if TOUCH_KEYBOARD_AVAILABLE
-  if (touch_keyboard_supported()) {
+  if (keyboard_is_supported()) {
     touch_service_unsubscribe();
   }
 #endif

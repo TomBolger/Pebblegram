@@ -84,9 +84,9 @@ Pebblegram 3.8 fixes login and reply bugs, makes photos sharp and reliable, adds
 ### Keyboard (Pebble Time 2 and Round 2)
 
 - The on-screen touch keyboard is back and reworked. Tap "New message" at the bottom of a chat, or pick Keyboard from the Select menu.
-- No dead spots between keys. The key under your finger lights up, and a big preview of the letter pops up well above your finger so you can see it; slide to correct before letting go.
+- The keyboard fills the screen, with the text box above the keys and the conversation behind it. There are no dead spots between keys, and the key under your finger lights up; slide to correct before letting go.
 - Holding delete keeps deleting. Sentences are capitalised automatically; double-tap the shift arrow for caps lock. A second symbols page is available.
-- The text box scrolls so you can always see what you're typing, and on Round 2 the keys fit inside the circle.
+- The text box scrolls so you can always see what you're typing, and on Round 2 each row of keys is as wide as the circle is at that height.
 - Drafts survive menus and the Back button ("Continue draft"). A failed send is marked "not sent" and your text comes back.
 - New menu options: Keyboard, Type Reply, and Edit by Keyboard. Voice stays at the top of the menu.
 - Word suggestions appear above the keys as you type; tap one to use it.
@@ -162,7 +162,7 @@ For local testing with embedded API credentials, keep them in an ignored environ
 
 ## Credits
 
-Keyboard word list derived from [wordfreq](https://github.com/rspeer/wordfreq) (Robyn Speer et al., CC BY-SA 4.0).
+The keyboard is the [pebble-keyboard](https://github.com/TomBolger/pebble-keyboard) package. Its word list is derived from [wordfreq](https://github.com/rspeer/wordfreq) (Robyn Speer et al., CC BY-SA 4.0).
 
 ## Status
 
