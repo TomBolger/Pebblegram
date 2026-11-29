@@ -2183,18 +2183,12 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
   int right = safe.origin.x + safe.size.w - 5;
   int right2 = right;
   if (ROUND_UI) {
-    // Avatar centres follow a circle concentric with the screen, a 5px gap inside
-    // the bezel, down to the height of the first row below the header. Further
-    // out they keep that x and may clip a little at the bezel, rather than
-    // swinging into the middle. Text follows the avatar; each line ends at the
-    // circle's right edge at its own middle height.
+    // Each avatar's left side sits a small gap from the screen edge at the
+    // avatar's own height, so avatars trace the screen's own curve. Text follows
+    // the avatar; each line ends at the circle's right edge at its own middle height.
     int left;
-    int avatar_x;
-    int mid = PBL_DISPLAY_HEIGHT / 2 - s_round_org.y;
-    int reach = PBL_DISPLAY_HEIGHT / 2 - HEADER_H - CHAT_ROW_H / 2;
-    int avatar_y = PG_MAX(mid - reach, PG_MIN(mid + reach, avatar_c.y));
-    round_span(avatar_y, avatar_y, avatar_r + 5, &avatar_x, &left);
-    avatar_c.x = avatar_x;
+    round_span(avatar_c.y, avatar_c.y, 0, &left, &right);
+    avatar_c.x = left + avatar_r + 3;
     round_span(line1_y + 10, line1_y + 10, 6, &left, &right);
     round_span(line2_y + 10, line2_y + 10, 6, &left, &right2);
   }
