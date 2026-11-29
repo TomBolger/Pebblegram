@@ -519,6 +519,7 @@ static char *s_pending_text;
 static char s_pending_edit_message_id[MAX_ID];
 static char s_pending_chat_command[24];
 static bool s_pending_send_as_reply;
+static KeyboardLayer *s_keyboard;  // the pebble-keyboard layer over the chat while it is open
 static char s_current_chat_id[MAX_ID];
 static bool s_leave_pending;  // leave_chat waits for the outbox (a draft save is going out)
 static char s_current_chat_title[48];
@@ -621,6 +622,7 @@ static void action_window_unload(Window *window);
 static void touch_handler(const TouchEvent *event, void *context);
 #endif
 static void reset_touch_keyboard(void);
+static void close_touch_keyboard(void);
 static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const char *initial_text);
 static void touch_keyboard_send_result(bool ok);
 static bool touch_keyboard_has_draft(void);
@@ -1387,6 +1389,16 @@ static void set_message_image_progress(Message *message, int percent) {
   }
 }
 
+// Height of the chat left visible above the keyboard.
+static int visible_message_height(GRect bounds) {
+#if TOUCH_KEYBOARD_AVAILABLE
+  if (s_keyboard && s_messages_root) {
+    return PG_MAX(1, keyboard_layer_get_top(s_keyboard) - layer_get_frame(s_messages_root).origin.y);
+  }
+#endif
+  return bounds.size.h;
+}
+
 static int message_image_top(int index, GRect bounds) {
   (void)bounds;
   return s_message_y[index] + s_box[index].image_y;
@@ -1401,7 +1413,7 @@ static int message_image_distance(int index) {
   }
   GRect bounds = layer_get_bounds(s_messages_root);
   int view_top = s_chat_scroll_timer ? clamp_scroll_offset(s_chat_scroll_target) : s_chat_scroll_offset;
-  int view_bottom = view_top + bounds.size.h;
+  int view_bottom = view_top + visible_message_height(bounds);
   int top = message_image_top(index, bounds);
   int bottom = top + s_box[index].image_h;
   if (bottom < view_top) {
@@ -1421,13 +1433,13 @@ static bool message_image_scrolls_tall(int index, GRect bounds, int margin) {
   if (index < 0 || index >= s_message_count || !s_messages[index].image_placeholder) {
     return false;
   }
-  return s_box[index].image_h > bounds.size.h - (margin * 2);
+  return s_box[index].image_h > visible_message_height(bounds) - (margin * 2);
 }
 
 static int message_image_edge_scroll_target(int index, GRect bounds, int margin, bool align_top) {
   int image_top = message_image_top(index, bounds);
   int image_bottom = image_top + s_box[index].image_h;
-  return align_top ? image_top - margin : image_bottom + margin - bounds.size.h;
+  return align_top ? image_top - margin : image_bottom + margin - visible_message_height(bounds);
 }
 
 static size_t image_heap_free(void) {
@@ -2288,7 +2300,7 @@ static int clamp_scroll_offset(int offset) {
     return 0;
   }
   GRect bounds = layer_get_bounds(s_messages_root);
-  int max_offset = PG_MAX(0, s_chat_content_height - bounds.size.h);
+  int max_offset = PG_MAX(0, s_chat_content_height - visible_message_height(bounds));
   return PG_MAX(0, PG_MIN(offset, max_offset));
 }
 
@@ -3193,16 +3205,17 @@ static void recalc_message_layout(void) {
     y += s_message_h[i];
   }
   int bottom_pad = ROUND_UI ? 28 : 5;  // round: keeps the input bar inside the circle
-  int compose_min_y = bounds.size.h - COMPOSE_BAR_H - (ROUND_UI ? 28 : 5);
+  int compose_min_y = visible_message_height(bounds) - COMPOSE_BAR_H - (ROUND_UI ? 28 : 5);
+  bool reserve_compose_bubble = s_at_newest && !s_keyboard;
   // Short chats sit at the bottom, just above the input bar, like Telegram.
-  if (s_at_newest && s_message_count > 0 && y + BUBBLE_GAP_OTHER < compose_min_y) {
+  if (reserve_compose_bubble && s_message_count > 0 && y + BUBBLE_GAP_OTHER < compose_min_y) {
     int shift = compose_min_y - BUBBLE_GAP_OTHER - y;
     for (int i = 0; i < s_message_count; i++) {
       s_message_y[i] += shift;
     }
     y += shift;
   }
-  if (s_at_newest) {
+  if (reserve_compose_bubble) {
     s_compose_bubble_y = PG_MAX(y + BUBBLE_GAP_OTHER, compose_min_y);
     s_chat_content_height = s_compose_bubble_y + COMPOSE_BAR_H + bottom_pad;
   } else {
@@ -3312,14 +3325,13 @@ static void render_messages(void) {
 // ---------------------------------------------------------------------------
 // Keyboard conversation (touch watches: Pebble Time 2 / Emery, Round 2 / Gabbro)
 //
-// The keyboard itself, in a window of its own, is the pebble-keyboard package. This is
-// the chat's side of it: the draft (kept across closes and synced with Telegram), the
-// reply or edit target, and the pending message that stands in for a sent one.
+// The keyboard itself, a layer over the bottom of the chat window, is the pebble-keyboard
+// package. This is the chat's side of it: the draft (kept across closes and synced with
+// Telegram), the reply or edit target, and the pending message that stands in for a sent one.
 // ---------------------------------------------------------------------------
 
 #define KB_SAVE_RETRY_MS 600
 
-static Window *s_keyboard_window;  // the package's window while it is up
 static KeyboardMode s_kb_mode;
 static char *s_kb_draft;
 static char s_kb_target_id[MAX_ID];
@@ -3341,19 +3353,6 @@ static const char *kb_placeholder(void) {
 
 static const char *kb_send_label(void) {
   return s_kb_mode == KeyboardModeEdit ? "save" : "send";
-}
-
-static void kb_title(char *buffer, size_t size) {
-  int index = s_kb_mode == KeyboardModeReply ? find_message_index_by_id(s_kb_target_id) : -1;
-  if (s_kb_mode == KeyboardModeEdit) {
-    copy_cstr(buffer, size, "Edit");
-  } else if (index >= 0 && s_messages[index].sender[0]) {
-    snprintf(buffer, size, "Reply to %s", s_messages[index].sender);
-  } else if (s_kb_mode == KeyboardModeReply) {
-    copy_cstr(buffer, size, "Reply");
-  } else {
-    copy_cstr(buffer, size, s_current_chat_title);
-  }
 }
 
 static const char *kb_reply_target(void) {
@@ -3410,8 +3409,8 @@ static void touch_keyboard_draft_received(DictionaryIterator *iter) {
   copy_cstr(s_kb_target_id, sizeof(s_kb_target_id), reply_to);
   copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, text);
   s_kb_synced = kb_draft_hash(s_kb_draft, reply_to);
-  if (s_keyboard_window) {
-    keyboard_window_set_text(s_keyboard_window, s_kb_draft);
+  if (s_keyboard) {
+    keyboard_layer_set_text(s_keyboard, s_kb_draft);
   } else {
     mark_messages_dirty();
   }
@@ -3430,10 +3429,31 @@ static void kb_changed(const char *text, void *context) {
   copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, text);
 }
 
-// Back: the draft is kept, so reopening the keyboard picks up where you left off.
-static void kb_cancelled(void *context) {
-  s_keyboard_window = NULL;
+// The text field grew or shrank: the chat gets the room above the keys, newest message in view.
+static void kb_resized(int16_t top, void *context) {
+  recalc_message_layout();
+  set_chat_scroll_offset(s_chat_content_height, false);
+}
+
+// Back, a tap on the chat, or the chat window going away: the draft is kept, so reopening the
+// keyboard picks up where you left off.
+static void close_touch_keyboard(void) {
+  if (!s_keyboard) {
+    return;
+  }
+  keyboard_layer_destroy(s_keyboard);
+  s_keyboard = NULL;
   kb_save_draft(true);
+  window_set_click_config_provider(s_main_window, click_config_provider);
+  if (s_messages_root) {
+    recalc_message_layout();
+    set_chat_scroll_offset(s_chat_content_height, false);
+  }
+}
+
+// The submit callback cannot destroy the layer it is called from, so a sent message closes it here.
+static void kb_close_callback(void *context) {
+  close_touch_keyboard();
 }
 
 static void kb_mark_pending_failed(void) {
@@ -3447,8 +3467,8 @@ static void kb_mark_pending_failed(void) {
     // The failed bubble still holds the text, so it comes back as the draft.
     if (!s_kb_draft[0]) {
       copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, text);
-      if (s_keyboard_window) {
-        keyboard_window_set_text(s_keyboard_window, s_kb_draft);
+      if (s_keyboard) {
+        keyboard_layer_set_text(s_keyboard, s_kb_draft);
       }
     }
   }
@@ -3495,7 +3515,7 @@ static bool kb_submitted(const char *text, void *context) {
     if (!send_command("edit_message", s_current_chat_id, text, NULL, s_kb_target_id)) {
       return false;
     }
-    s_keyboard_window = NULL;  // the package closes it now
+    app_timer_register(0, kb_close_callback, NULL);
     reset_touch_keyboard();
     return true;
   }
@@ -3506,7 +3526,7 @@ static bool kb_submitted(const char *text, void *context) {
     return false;
   }
 
-  s_keyboard_window = NULL;
+  app_timer_register(0, kb_close_callback, NULL);
   s_kb_awaiting_send = true;
   s_kb_draft[0] = '\0';  // the phone clears the Telegram draft itself
   s_kb_synced = 0;
@@ -3534,7 +3554,7 @@ static bool kb_submitted(const char *text, void *context) {
 
 static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const char *initial_text) {
   if (!keyboard_is_supported() || s_view_state != ViewStateChat || !s_messages_root ||
-      s_keyboard_window) {
+      s_keyboard) {
     return;
   }
   if (mode == KeyboardModeCompose && s_kb_draft[0]) {
@@ -3553,24 +3573,34 @@ static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const 
   if (initial_text && !s_kb_draft[0]) {
     copy_cstr(s_kb_draft, TOUCH_KEYBOARD_MAX_TEXT, initial_text);
   }
-  char title[48];
-  kb_title(title, sizeof(title));
   KeyboardConfig config = {
     .initial_text = s_kb_draft,
     .placeholder = kb_placeholder(),
-    .title = title,
     .send_label = kb_send_label(),
     .max_length = TOUCH_KEYBOARD_MAX_TEXT - 1,
     .accent = TG_ACCENT,
     .no_auto_shift = mode == KeyboardModeEdit,
     .on_submit = kb_submitted,
-    .on_cancel = kb_cancelled,
     .on_change = kb_changed,
+    .on_resize = kb_resized,
   };
-  s_keyboard_window = keyboard_window_push(&config);
+  Layer *window_layer = window_get_root_layer(s_main_window);
+  s_keyboard = keyboard_layer_create(layer_get_bounds(window_layer), &config);
+  if (!s_keyboard) {
+    return;
+  }
+  layer_add_child(window_layer, keyboard_layer_get_layer(s_keyboard));
+  window_set_click_config_provider(s_main_window, click_config_provider);
+  show_status(mode == KeyboardModeEdit ? "Edit message" : mode == KeyboardModeReply ? "Reply" :
+                                                                                       "Type message");
+  recalc_message_layout();
+  set_chat_scroll_offset(s_chat_content_height, true);
 }
 #else
 static void reset_touch_keyboard(void) {
+}
+
+static void close_touch_keyboard(void) {
 }
 
 static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const char *initial_text) {
@@ -3975,7 +4005,7 @@ static void messages_root_update_proc(Layer *layer, GContext *ctx) {
   }
 
   GRect compose_rect = compose_rect_for_bounds(bounds);
-  if (s_at_newest &&
+  if (s_at_newest && !s_keyboard &&
       compose_rect.origin.y < bounds.size.h && compose_rect.origin.y + COMPOSE_BAR_H > 0 &&
       compose_rect.size.w >= COMPOSE_BAR_H * 2) {
     draw_compose_bar(ctx, compose_rect, compose_target_is_selected());
@@ -6463,7 +6493,7 @@ static void main_select_long_click_handler(ClickRecognizerRef recognizer, void *
 // start/end of the loaded messages.
 static bool chat_step(int direction, bool repeating) {
   GRect bounds = layer_get_bounds(s_messages_root);
-  int view_h = bounds.size.h;
+  int view_h = visible_message_height(bounds);
   int step = view_h / 2;
   int margin = 6;
   int offset = s_chat_scroll_offset;
@@ -6597,6 +6627,11 @@ static void main_down_click_handler(ClickRecognizerRef recognizer, void *context
 }
 
 static void main_back_click_handler(ClickRecognizerRef recognizer, void *context) {
+  if (s_keyboard) {
+    close_touch_keyboard();
+    show_status(s_current_chat_title);
+    return;
+  }
   if (s_view_state == ViewStateChat) {
     cancel_message_timeout();
     cancel_message_retry();
@@ -6743,7 +6778,7 @@ static int touch_message_at(GPoint point) {
 }
 
 static bool touch_on_compose(GRect bounds, GPoint point) {
-  if (!s_at_newest) {
+  if (!s_at_newest || s_keyboard) {
     return false;
   }
   GRect compose = compose_rect_for_bounds(bounds);
@@ -6773,6 +6808,7 @@ static void touch_chat_tap(GRect bounds, GPoint point) {
   if (index < 0) {
     return;
   }
+  close_touch_keyboard();  // Tapping the chat puts the keyboard away (the draft is kept).
   s_user_scrolled_messages = true;
   s_selected_message = index;
   prepare_selected_image_request();
@@ -6801,8 +6837,9 @@ static void touch_chat_drag(int dy) {
 
 // After a drag, point the buttons at what's on screen and load what's needed.
 static void touch_chat_drag_end(GRect bounds) {
-  int max_offset = PG_MAX(0, s_chat_content_height - bounds.size.h);
-  int center = s_chat_scroll_offset + bounds.size.h / 2;
+  int visible_h = visible_message_height(bounds);
+  int max_offset = PG_MAX(0, s_chat_content_height - visible_h);
+  int center = s_chat_scroll_offset + visible_h / 2;
   int best = -1;
   int best_distance = 0x7fff;
   for (int i = 0; i < s_message_count; i++) {
@@ -6882,6 +6919,12 @@ static void touch_handler(const TouchEvent *event, void *context) {
   if (top != s_main_window && !full_text) {
     // System menus and dictation handle their own input.
     touch_cancel_long_press();
+    s_gesture.down = false;
+    return;
+  }
+
+  // A touch that began on the keyboard is the keyboard's; one above it scrolls the chat.
+  if (s_keyboard && !full_text && keyboard_layer_handle_touch(s_keyboard, event)) {
     s_gesture.down = false;
     return;
   }
@@ -6975,8 +7018,15 @@ static void touch_handler(const TouchEvent *event, void *context) {
 static void click_config_provider(void *context) {
   window_single_click_subscribe(BUTTON_ID_SELECT, main_select_click_handler);
   window_long_click_subscribe(BUTTON_ID_SELECT, 500, main_select_long_click_handler, NULL);
-  window_single_repeating_click_subscribe(BUTTON_ID_UP, REPEAT_SCROLL_MS, main_up_click_handler);
-  window_single_repeating_click_subscribe(BUTTON_ID_DOWN, REPEAT_SCROLL_MS, main_down_click_handler);
+#if TOUCH_KEYBOARD_AVAILABLE
+  if (s_keyboard) {
+    keyboard_layer_click_config(s_keyboard);  // Up and Down move the cursor
+  } else
+#endif
+  {
+    window_single_repeating_click_subscribe(BUTTON_ID_UP, REPEAT_SCROLL_MS, main_up_click_handler);
+    window_single_repeating_click_subscribe(BUTTON_ID_DOWN, REPEAT_SCROLL_MS, main_down_click_handler);
+  }
   window_single_click_subscribe(BUTTON_ID_BACK, main_back_click_handler);
 }
 
@@ -7035,14 +7085,11 @@ static void main_window_unload(Window *window) {
 
 static void main_window_appear(Window *window) {
   light_enable(false);
-#if TOUCH_KEYBOARD_AVAILABLE
-  if (keyboard_is_supported()) {
-    // The keyboard window takes the touch service while it is up and drops it when it goes.
-    touch_service_subscribe(touch_handler, NULL);
-    // Pebblegram's own screens use its own gestures instead of PebbleOS's touch navigation.
-    window_set_touch_bridge_disabled(window, true);
-  }
-#endif
+}
+
+// Another window is going over the chat (a menu, say): put the keyboard away, keeping the draft.
+static void main_window_disappear(Window *window) {
+  close_touch_keyboard();
 }
 
 static void init(void) {
@@ -7070,14 +7117,18 @@ static void init(void) {
   window_set_window_handlers(s_main_window, (WindowHandlers) {
     .load = main_window_load,
     .appear = main_window_appear,
+    .disappear = main_window_disappear,
     .unload = main_window_unload
   });
   window_stack_push(s_main_window, true);
 #if TOUCH_KEYBOARD_AVAILABLE
   if (keyboard_is_supported()) {
+    touch_service_subscribe(touch_handler, NULL);
     // Let PebbleOS's touch navigation drive the pop-up menus (Reply, React,
-    // Canned...).
+    // Canned...). Pebblegram's own screens use its own gestures instead, so
+    // the system bridge is switched off for those windows.
     app_touch_navigation_enable(true);
+    window_set_touch_bridge_disabled(s_main_window, true);
   }
 #endif
   s_startup_wake_timer = app_timer_register(PHONE_WAKE_DELAY_MS, startup_wake_timer_callback, NULL);
