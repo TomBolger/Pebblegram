@@ -167,3 +167,13 @@ Keyboard word list derived from [wordfreq](https://github.com/rspeer/wordfreq) (
 ## Status
 
 Pebblegram 3.8 is the current direct Telegram build. The core flows work, but this is still community software for an unsupported watch platform.
+
+## License
+
+Pebblegram is licensed under the [Apache License 2.0](LICENSE).
+
+Third-party code bundled in the app keeps its own license:
+
+- MIT: [gramjs](https://github.com/gram-js/gramjs) (`telegram`), `buffer`, `upng-js`, `js-sha1`, `js-sha256`, `js-sha512`, `qrcode-generator`, `emojibase-data`, `@rebble/clay`.
+- BSD-3-Clause: `jpeg-js`.
+- CC BY-SA 4.0: the keyboard word list, `resources/data/kb_words.bin` (derived from wordfreq; see Credits).
