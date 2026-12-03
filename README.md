@@ -9,7 +9,7 @@ Pebblegram brings Telegram to Pebble watches with a PebbleKit JS Telegram client
 
 ## Download
 
-- [Download Pebblegram 3.8 PBW](https://github.com/TomBolger/Pebblegram/releases/download/v3.8.0/Pebblegram.pbw)
+- [Download Pebblegram 3.9 PBW](https://github.com/TomBolger/Pebblegram/releases/download/v3.9.0/Pebblegram.pbw)
 
 ## What It Does
 
@@ -32,7 +32,16 @@ Pebblegram brings Telegram to Pebble watches with a PebbleKit JS Telegram client
 
 ## Changes Since 3.5
 
-Pebblegram 3.8 fixes login and reply bugs, makes photos sharp and reliable, adds an Appearance settings page with themes, colours and text sizes, and adds much wider emoji support. The on-screen keyboard is back with word suggestions, autocorrect and swipe typing, drafts sync with Telegram, and the Pebble Round 2 layout now follows its circular screen.
+Pebblegram 3.9 fixes login and reply bugs, makes photos sharp and reliable, adds an Appearance settings page with themes, colours and text sizes, and adds much wider emoji support. The on-screen keyboard is back with word suggestions, autocorrect and swipe typing, drafts sync with Telegram, and the Pebble Round 2 layout now follows its circular screen.
+
+### New in 3.9
+
+- QR-code login: if Telegram won't deliver a login code, press Select on the watch and scan the QR code from Telegram on your phone (Settings → Devices → Link Desktop Device).
+- Login no longer gets stuck after a session is ended: the watch says where Telegram sent the code, counts down any wait live, and stops asking for a new code every time the app opens.
+- The keyboard now comes from the shared [pebble-keyboard](https://github.com/TomBolger/pebble-keyboard) library and still sits over the bottom of the chat.
+- Emoji, reply emoji and reactions use the watch's standard emoji menu.
+- On Pebble Round 2, chat-list avatars follow the screen's edge and the selection is a full-width bar.
+- Pebblegram is now licensed under Apache 2.0.
 
 ### Fixes
 
@@ -114,7 +123,7 @@ Thanks to @SimonIlic (#8) and @twodotwill (#9) for tracking down the login bugs.
 
 ## Quick Start
 
-1. Install [Pebblegram 3.8 PBW](https://github.com/TomBolger/Pebblegram/releases/download/v3.8.0/Pebblegram.pbw) with the Pebble/Rebble mobile app.
+1. Install [Pebblegram 3.9 PBW](https://github.com/TomBolger/Pebblegram/releases/download/v3.9.0/Pebblegram.pbw) with the Pebble/Rebble mobile app.
 2. Open Pebblegram settings in the Pebble mobile app.
 3. Enter your Telegram API ID, API hash, and phone number.
 4. Save once to request a Telegram login code.
@@ -166,7 +175,7 @@ The keyboard is the [pebble-keyboard](https://github.com/TomBolger/pebble-keyboa
 
 ## Status
 
-Pebblegram 3.8 is the current direct Telegram build. The core flows work, but this is still community software for an unsupported watch platform.
+Pebblegram 3.9 is the current direct Telegram build. The core flows work, but this is still community software for an unsupported watch platform.
 
 ## License
 
