@@ -88,3 +88,12 @@ For local testing with embedded API credentials, keep them in an ignored environ
 ## Status
 
 Pebblegram 3.5 is the current direct Telegram build. The core flows work, but this is still community software for an unsupported watch platform.
+
+## License
+
+Pebblegram is licensed under the [Apache License 2.0](LICENSE).
+
+Third-party code bundled in the app keeps its own license:
+
+- MIT: [gramjs](https://github.com/gram-js/gramjs) (`telegram`), `buffer`, `upng-js`, `js-sha1`, `js-sha256`, `js-sha512`.
+- BSD-3-Clause: `jpeg-js`.

@@ -1,6 +1,7 @@
 {
   "name": "Pebblegram",
   "author": "Bolger Innovations",
+  "license": "Apache-2.0",
   "version": "3.5.0",
   "keywords": [
     "pebble-app"
