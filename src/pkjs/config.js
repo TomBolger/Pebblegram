@@ -1,6 +1,8 @@
 // Appearance settings page, built with Clay (@rebble/clay), plus the helpers
 // that turn the page's answers into the 'appearance' AppMessage.
 
+var t = require('./i18n').t;
+
 var APPEARANCE_KEYS = [
   'Theme', 'AccentColor', 'ChatBgColor', 'OutBubbleColor', 'BgPattern',
   'TextSize', 'TextBold', 'ShowPhotos', 'BigEmoji'
@@ -10,22 +12,22 @@ var config = [
   {
     type: 'section',
     items: [
-      {type: 'heading', defaultValue: 'Telegram account'},
-      {type: 'text', defaultValue: 'Log in, switch account or edit quick replies.'},
-      {type: 'button', id: 'telegramAccount', defaultValue: 'Telegram account settings'}
+      {type: 'heading', defaultValue: t('Telegram account')},
+      {type: 'text', defaultValue: t('Log in, switch account or edit quick replies.')},
+      {type: 'button', id: 'telegramAccount', defaultValue: t('Telegram account settings')}
     ]
   },
   {
     type: 'section',
     items: [
-      {type: 'heading', defaultValue: 'Theme'},
+      {type: 'heading', defaultValue: t('Theme')},
       {
         type: 'radiogroup',
         messageKey: 'Theme',
         defaultValue: '0',
         options: [
-          {label: 'Light', value: '0'},
-          {label: 'Dark', value: '1'}
+          {label: t('Light'), value: '0'},
+          {label: t('Dark'), value: '1'}
         ]
       }
     ]
@@ -35,23 +37,23 @@ var config = [
     type: 'section',
     capabilities: ['COLOR'],
     items: [
-      {type: 'heading', defaultValue: 'Colours'},
+      {type: 'heading', defaultValue: t('Colours')},
       {
         type: 'color',
         messageKey: 'AccentColor',
-        label: 'Accent (header, links, selection)',
+        label: t('Accent (header, links, selection)'),
         defaultValue: '0055AA'
       },
       {
         type: 'color',
         messageKey: 'ChatBgColor',
-        label: 'Chat background',
+        label: t('Chat background'),
         defaultValue: '55AA55'
       },
       {
         type: 'color',
         messageKey: 'OutBubbleColor',
-        label: 'Your message bubbles',
+        label: t('Your message bubbles'),
         defaultValue: 'AAFFAA'
       }
     ]
@@ -59,52 +61,52 @@ var config = [
   {
     type: 'section',
     items: [
-      {type: 'heading', defaultValue: 'Chat'},
+      {type: 'heading', defaultValue: t('Chat')},
       {
         type: 'select',
         messageKey: 'BgPattern',
-        label: 'Background pattern',
+        label: t('Background pattern'),
         defaultValue: '0',
         options: [
-          {label: 'Doodles', value: '0'},
-          {label: 'Doodles: Space', value: '5'},
-          {label: 'Doodles: Pets', value: '6'},
-          {label: 'Doodles: Food', value: '7'},
-          {label: 'Doodles: Travel', value: '8'},
-          {label: 'Doodles: Music & party', value: '9'},
-          {label: 'Dots', value: '1'},
-          {label: 'Diagonal lines', value: '2'},
-          {label: 'Grid', value: '3'},
-          {label: 'None', value: '4'}
+          {label: t('Doodles'), value: '0'},
+          {label: t('Doodles: Space'), value: '5'},
+          {label: t('Doodles: Pets'), value: '6'},
+          {label: t('Doodles: Food'), value: '7'},
+          {label: t('Doodles: Travel'), value: '8'},
+          {label: t('Doodles: Music & party'), value: '9'},
+          {label: t('Dots'), value: '1'},
+          {label: t('Diagonal lines'), value: '2'},
+          {label: t('Grid'), value: '3'},
+          {label: t('None'), value: '4'}
         ]
       },
       {
         type: 'select',
         messageKey: 'TextSize',
-        label: 'Message text size',
+        label: t('Message text size'),
         defaultValue: '1',
         options: [
-          {label: 'Small', value: '0'},
-          {label: 'Medium', value: '1'},
-          {label: 'Large', value: '2'},
-          {label: 'Extra large', value: '3'}
+          {label: t('Small'), value: '0'},
+          {label: t('Medium'), value: '1'},
+          {label: t('Large'), value: '2'},
+          {label: t('Extra large'), value: '3'}
         ]
       },
       {
         type: 'radiogroup',
         messageKey: 'TextBold',
-        label: 'Message text style',
+        label: t('Message text style'),
         defaultValue: '0',
         options: [
-          {label: 'Regular', value: '0'},
-          {label: 'Bold', value: '1'}
+          {label: t('Regular'), value: '0'},
+          {label: t('Bold'), value: '1'}
         ]
       },
-      {type: 'toggle', messageKey: 'ShowPhotos', label: 'Show profile photos', defaultValue: true},
-      {type: 'toggle', messageKey: 'BigEmoji', label: 'Big emoji messages', defaultValue: true}
+      {type: 'toggle', messageKey: 'ShowPhotos', label: t('Show profile photos'), defaultValue: true},
+      {type: 'toggle', messageKey: 'BigEmoji', label: t('Big emoji messages'), defaultValue: true}
     ]
   },
-  {type: 'submit', defaultValue: 'Save'}
+  {type: 'submit', defaultValue: t('Save')}
 ];
 
 // Runs inside the settings page (Clay serialises it), so it cannot use
