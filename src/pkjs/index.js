@@ -5,6 +5,7 @@ var watchEmoji = require('./pgjs/emoji');
 var draftSync = require('./pgjs/drafts');
 var Clay = require('@rebble/clay');
 var appearance = require('./config');
+var t = require('./i18n').t;
 
 var DEBUG_LOGS = false;
 var TELEGRAM_SETTINGS_PAGE_URL = 'https://tombolger.github.io/Pebblegram/pgjs/config.html';
@@ -441,7 +442,7 @@ function loginError(err) {
   var countdown = err && err.countdown;
   stopCountdown();
   if (!countdown) {
-    error(err && err.message ? err.message : 'Auth failed', !activePgjs().hasSession());
+    error(err && err.message ? err.message : t('Auth failed'), !activePgjs().hasSession());
     return;
   }
   function tick() {
@@ -454,7 +455,7 @@ function loginError(err) {
     if (countdown.retry) {
       getChats(false);
     } else {
-      error('You can try again now: open Pebblegram again, or press Select for QR login.', true);
+      error(t('You can try again now: open Pebblegram again, or press Select for QR login.'), true);
     }
   }
   tick();
@@ -486,19 +487,19 @@ function showQr(url) {
     payload[MessageKeys.ImageData] = matrix.bytes;
     sendQrPayload(payload);
   } catch (err) {
-    error(err && err.message ? err.message : 'Could not draw the QR code.');
+    error(err && err.message ? err.message : t('Could not draw the QR code.'));
   }
 }
 
 function startQrLogin() {
   stopCountdown();
   chatLoadPromise = null;
-  status('Starting QR login...');
+  status(t('Starting QR login...'))
   activePgjs().startQrLogin().then(function() {
-    status('Telegram connected');
+    status(t('Telegram connected'))
     getChats(false);
   }).catch(function(err) {
-    var message = err && err.message ? err.message : 'QR login failed';
+    var message = err && err.message ? err.message : t('QR login failed');
     if (message === 'QR login cancelled.' || message === 'Login superseded.') {
       return;
     }
@@ -1225,22 +1226,22 @@ function sendFullMessageText(chatId, messageId) {
   payload[MessageKeys.Type] = 'message_context';
   payload[MessageKeys.MessageId] = clampText(messageId, 23);
   payload[MessageKeys.Sender] = '';
-  payload[MessageKeys.Text] = watchText(message ? message.text : 'Message not loaded', MAX_CONTEXT_VIEW_TEXT, true);
+  payload[MessageKeys.Text] = watchText(message ? message.text : t('Message not loaded'), MAX_CONTEXT_VIEW_TEXT, true);
   sendToWatch(payload);
 }
 
 function sendMessageContext(chatId, messageId) {
   var message = storedMessage(chatId, messageId);
   var payload = {};
-  var title = 'Reply';
-  var text = 'Message not loaded';
+  var title = t('Reply');
+  var text = t('Message not loaded');
   if (message) {
     if (message.reply_text || message.reply_sender) {
-      title = message.reply_sender || 'Reply';
-      text = message.reply_text || 'Message';
+      title = message.reply_sender || t('Reply');
+      text = message.reply_text || t('Message');
     } else if (message.forward_text || message.forward_sender) {
-      title = 'Fwd from ' + (message.forward_sender || 'Forwarded');
-      text = message.forward_text || 'Message';
+      title = t('Fwd from ') + (message.forward_sender || t('Forwarded'));
+      text = message.forward_text || t('Message');
     }
   }
   payload[MessageKeys.Type] = 'message_context';
@@ -1435,18 +1436,18 @@ function isSupersededLogin(err) {
 function getChats(silent) {
   if (chatLoadPromise) {
     if (!silent) {
-      status('Connecting...');
+      status(t('Connecting...'))
     }
     return chatLoadPromise;
   }
   if (!silent) {
     stopCountdown();
-    status('Connecting...');
+    status(t('Connecting...'))
   }
   var load;
   load = timed('telegram connect', activePgjs().ready()).then(function() {
     if (!silent) {
-      status('Fetching chats...');
+      status(t('Fetching chats...'))
     }
     return timed('chat list load', activePgjs().chats(MAX_ROWS));
   }).then(function(chats) {
@@ -1462,7 +1463,7 @@ function getChats(silent) {
     } else if (!activePgjs().hasSession()) {
       loginError(err);
     } else {
-      promiseError('Chats failed', err);
+      promiseError(t('Chats failed'), err)
     }
   }).then(function(value) {
     if (chatLoadPromise === load) {
@@ -1494,10 +1495,10 @@ function getMessages(chatId) {
     return;
   }
   if (messageLoadPromises[key]) {
-    status('Loading messages...');
+    status(t('Loading messages...'))
     return;
   }
-  status('Loading messages...');
+  status(t('Loading messages...'))
   messageLoadPromises[key] = timed('messages load ' + chatId, withTimeout(activePgjs().messages(chatId, INITIAL_MESSAGE_ROWS),
                                       'messages load timed out', MESSAGE_FETCH_TIMEOUT_MS)).then(function(messages) {
     delete messageLoadPromises[key];
@@ -1509,7 +1510,7 @@ function getMessages(chatId) {
     warmChatHistory(chatId);
   }).catch(function(err) {
     delete messageLoadPromises[key];
-    promiseError('Messages failed', err);
+    promiseError(t('Messages failed'), err)
   });
 }
 
@@ -1614,7 +1615,7 @@ function retryReactionAfterError(chatId, messageId, token, originalError) {
           payload[MessageKeys.Type] = 'reacted';
           sendToWatch(payload);
         } else {
-          promiseError('Reaction failed', retryErr || originalError);
+          promiseError(t('Reaction failed'), retryErr || originalError)
         }
       });
     });
@@ -1704,7 +1705,7 @@ function getOlderMessages(chatId, anchorId, beforeId, silent) {
     return;
   }
   if (!silent) {
-    status('Loading older...');
+    status(t('Loading older...'))
   }
   timed('older messages load ' + chatId, withTimeout(activePgjs().olderMessages(chatId, MESSAGE_PAGE_FETCH_ROWS, beforeId),
                                             'older messages timed out', MESSAGE_FETCH_TIMEOUT_MS)).then(function(older) {
@@ -1716,7 +1717,7 @@ function getOlderMessages(chatId, anchorId, beforeId, silent) {
     sendOlderWindow(chatId, anchorId, beforeId, silent);
   }).catch(function(err) {
     done('messages_done', 0, 0, silent ? 'silent' : null);
-    promiseError('Older failed', err);
+    promiseError(t('Older failed'), err)
   });
 }
 
@@ -1735,7 +1736,7 @@ function getNewerMessages(chatId, anchorId, afterId, silent) {
     return;
   }
   if (!silent) {
-    status('Loading newer...');
+    status(t('Loading newer...'))
   }
   if (newerLoadPromises[key]) {
     return;
@@ -1752,7 +1753,7 @@ function getNewerMessages(chatId, anchorId, afterId, silent) {
   }).catch(function(err) {
     delete newerLoadPromises[key];
     done('messages_done', 0, 0, silent ? 'silent' : null);
-    promiseError('Newer failed', err);
+    promiseError(t('Newer failed'), err)
   });
 }
 
@@ -1806,7 +1807,7 @@ function prefetchNewerMessages(chatId, afterId) {
 
 function sendMessage(chatId, text, replyTo) {
   if (!text || !String(text).trim()) {
-    error('Send failed: the watch sent an empty message.');
+    error(t('Send failed: the watch sent an empty message.'))
     return;
   }
   drafts.sent(chatId);
@@ -1816,7 +1817,7 @@ function sendMessage(chatId, text, replyTo) {
     sendToWatch(payload);
     refreshOpenChat();
   }).catch(function(err) {
-    promiseError('Send failed', err);
+    promiseError(t('Send failed'), err)
   });
 }
 
@@ -1828,7 +1829,7 @@ function deleteMessage(chatId, messageId) {
     payload[MessageKeys.MessageId] = String(messageId || '');
     sendToWatch(payload);
   }).catch(function(err) {
-    promiseError('Delete failed', err);
+    promiseError(t('Delete failed'), err)
   });
 }
 
@@ -1839,7 +1840,7 @@ function editMessage(chatId, messageId, text) {
     sendToWatch(payload);
     refreshOpenChat();
   }).catch(function(err) {
-    promiseError('Edit failed', err);
+    promiseError(t('Edit failed'), err)
   });
 }
 
@@ -1865,7 +1866,7 @@ function sendReaction(chatId, messageId, token) {
 function chatAction(kind, chatId) {
   var action = activePgjs()[kind];
   if (typeof action !== 'function') {
-    error('Action unavailable');
+    error(t('Action unavailable'))
     return;
   }
   timed(kind + ' ' + chatId, action(chatId)).then(function() {
@@ -1876,7 +1877,7 @@ function chatAction(kind, chatId) {
     payload[MessageKeys.Text] = kind;
     sendToWatch(payload);
   }).catch(function(err) {
-    promiseError('Chat action failed', err);
+    promiseError(t('Chat action failed'), err)
   });
 }
 
@@ -1904,7 +1905,7 @@ function sendImage(chatId, messageId, requestText) {
   cancelQueuedImageTransfers();
   imageTransferActive = true;
   var requestSeq = imageRequestSeq;
-  sendImageStatus(messageId, request.retryLevel > 0 ? 'Resizing' : 'Preparing');
+  sendImageStatus(messageId, request.retryLevel > 0 ? t('Resizing') : t('Preparing'));
   withTimeout(activePgjs().imageBytes(chatId, messageId, request, function(text) {
                 if (requestSeq === imageRequestSeq && currentChatId === chatId) {
                   sendImageStatus(messageId, text);
@@ -1937,7 +1938,7 @@ function sendImageStatus(messageId, text) {
   var payload = {};
   payload[MessageKeys.Type] = 'image_status';
   payload[MessageKeys.MessageId] = String(messageId || '');
-  payload[MessageKeys.Error] = diagnosticText(text || 'Preparing', 40);
+  payload[MessageKeys.Error] = diagnosticText(text || t('Preparing'), 40);
   sendToWatch(payload);
 }
 
@@ -2138,7 +2139,7 @@ Pebble.addEventListener('appmessage', function(event) {
   } else if (command === 'cancel_image') {
     cancelQueuedImageTransfers();
   } else {
-    error('Command failed');
+    error(t('Command failed'))
   }
 });
 
@@ -2165,9 +2166,9 @@ Pebble.addEventListener('webviewclosed', function(event) {
   }
   sendSettings();
   chatLoadPromise = null;
-  status('Requesting Telegram login...');
+  status(t('Requesting Telegram login...'))
   timed('telegram login', activePgjs().ready()).then(function() {
-    status('Telegram connected');
+    status(t('Telegram connected'))
     getChats(false);
   }).catch(function(err) {
     debugLog('Auth failed: ' + (err && err.message ? err.message : String(err || 'unknown error')));
