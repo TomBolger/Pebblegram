@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "message_keys.auto.h"
+#include "i18n.h"
 
 #define MAX_CHATS 20
 #define MAX_MESSAGES 9
@@ -524,7 +525,7 @@ static KeyboardLayer *s_keyboard;  // the pebble-keyboard layer over the chat wh
 static char s_current_chat_id[MAX_ID];
 static bool s_leave_pending;  // leave_chat waits for the outbox (a draft save is going out)
 static char s_current_chat_title[48];
-static char s_status_text[64];
+static char s_status_text[96];
 static char s_loading_text[96] = "Loading...";
 static char s_chat_refresh_selected_id[MAX_ID];
 static char s_chat_list_selected_id[MAX_ID];
@@ -1376,7 +1377,7 @@ static void set_message_image_error(Message *message, const char *error) {
   if (!message) {
     return;
   }
-  copy_cstr(message->image_error, sizeof(message->image_error), error && error[0] ? error : "Photo failed");
+  copy_cstr(message->image_error, sizeof(message->image_error), error && error[0] ? error : _("Photo failed"));
   message->image_progress = 0;
 }
 
@@ -1592,7 +1593,7 @@ static bool send_command_with_status(const char *command, const char *chat_id, c
   AppMessageResult result = app_message_outbox_begin(&iter);
   if (result != APP_MSG_OK || !iter) {
     if (show_failures) {
-      show_status("Bridge busy");
+      show_status(_("Bridge busy"));
     }
     return false;
   }
@@ -1618,7 +1619,7 @@ static bool send_command_with_status(const char *command, const char *chat_id, c
     ok = app_message_outbox_send() == APP_MSG_OK;
   }
   if (!ok && show_failures) {
-    show_status("Command send fail");
+    show_status(_("Command send fail"));
   }
   return ok;
 }
@@ -1639,10 +1640,10 @@ static bool status_message_should_persist(const char *message) {
   if (!message || !message[0] || strcmp(message, default_status_text()) == 0) {
     return true;
   }
-  return strncmp(message, "Loading", 7) == 0 ||
-         strncmp(message, "Connecting", 10) == 0 ||
-         strncmp(message, "Fetching", 8) == 0 ||
-         strncmp(message, "Requesting", 10) == 0;
+  return i18n_starts_with(message, "Loading") ||
+         i18n_starts_with(message, "Connecting") ||
+         i18n_starts_with(message, "Fetching") ||
+         i18n_starts_with(message, "Requesting");
 }
 
 static void cancel_status_clear(void) {
@@ -1674,7 +1675,7 @@ static void show_status(const char *message) {
 }
 
 static void show_loading_text(const char *message, bool is_error) {
-  copy_cstr(s_loading_text, sizeof(s_loading_text), message && message[0] ? message : "Loading...");
+  copy_cstr(s_loading_text, sizeof(s_loading_text), message && message[0] ? message : _("Loading..."));
   s_loading_error = is_error;
   if (s_chat_menu) {
     menu_layer_reload_data(s_chat_menu);
@@ -1692,22 +1693,22 @@ static int image_loading_phase_percent(const char *detail) {
   if (!detail || !detail[0]) {
     return 5;
   }
-  if (strcmp(detail, "Waiting phone") == 0) {
+  if (i18n_equals(detail, "Waiting phone")) {
     return 5;
   }
-  if (strcmp(detail, "Preparing") == 0) {
+  if (i18n_equals(detail, "Preparing")) {
     return 10;
   }
-  if (strcmp(detail, "Downloading") == 0) {
+  if (i18n_equals(detail, "Downloading")) {
     return 15;
   }
-  if (strcmp(detail, "Decoding") == 0) {
+  if (i18n_equals(detail, "Decoding")) {
     return 20;
   }
-  if (strcmp(detail, "Sending") == 0) {
+  if (i18n_equals(detail, "Sending")) {
     return 25;
   }
-  if (strcmp(detail, "Receiving") == 0) {
+  if (i18n_equals(detail, "Receiving")) {
     return 25;
   }
   return 10;
@@ -1717,11 +1718,11 @@ static int chat_loading_percent(void) {
   int percent;
   if (s_expected_rows > 0) {
     percent = 90 + ((PG_MAX(0, PG_MIN(s_chat_count, s_expected_rows)) * 10) / s_expected_rows);
-  } else if (strcmp(s_loading_text, "Connecting...") == 0) {
+  } else if (i18n_equals(s_loading_text, "Connecting...")) {
     percent = 15;
-  } else if (strcmp(s_loading_text, "Fetching chats...") == 0) {
+  } else if (i18n_equals(s_loading_text, "Fetching chats...")) {
     percent = 45;
-  } else if (strcmp(s_loading_text, "Sending chats...") == 0) {
+  } else if (i18n_equals(s_loading_text, "Sending chats...")) {
     percent = 90;
   } else {
     percent = 8;
@@ -2084,7 +2085,7 @@ static void draw_login_qr(GContext *ctx, GRect bounds) {
     }
   }
   graphics_context_set_text_color(ctx, TG_TEXT);
-  graphics_draw_text(ctx, "Scan in Telegram", font_14(),
+  graphics_draw_text(ctx, _("Scan in Telegram"), font_14(),
                      GRect(bounds.origin.x, y0 + plate + 1, bounds.size.w, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
@@ -2129,8 +2130,8 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
                        scale, GColorWhite, PBL_IF_COLOR_ELSE(GColorVividCerulean, GColorBlack));
     }
     int text_y = compact ? 2 : top + logo_r * 2 + 4;
-    const char *headline = s_loading_error ? "Login needs attention" :
-                           (s_bridge_ready ? "No chats yet" : "Pebblegram");
+    const char *headline = s_loading_error ? _("Login needs attention") :
+                           (s_bridge_ready ? _("No chats yet") : "Pebblegram");
     graphics_context_set_text_color(ctx, TG_TEXT);
     graphics_draw_text(ctx, headline, font_bold18(), GRect(safe.origin.x, text_y, safe.size.w, 24),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
@@ -2141,7 +2142,7 @@ static void chat_menu_draw_row_callback(GContext *ctx, const Layer *cell_layer, 
                                bounds.size.h - (s_offer_qr ? 24 : 4) - text_y - 22),
                          GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
       if (s_offer_qr) {
-        graphics_draw_text(ctx, "Select: QR login", font_bold14(),
+        graphics_draw_text(ctx, _("Select: QR login"), font_bold14(),
                            GRect(safe.origin.x, bounds.size.h - 22, safe.size.w, 18),
                            GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       }
@@ -2269,7 +2270,7 @@ static int16_t chat_menu_get_cell_height_callback(struct MenuLayer *menu_layer, 
 
 static void chat_menu_select_callback(struct MenuLayer *menu_layer, MenuIndex *cell_index, void *data) {
   if (s_loading_messages) {
-    show_status("Loading messages...");
+    show_status(_("Loading messages..."));
     return;
   }
   if (s_chat_count == 0) {
@@ -2277,7 +2278,7 @@ static void chat_menu_select_callback(struct MenuLayer *menu_layer, MenuIndex *c
       if (send_command("start_qr", NULL, NULL, NULL, NULL)) {
         s_offer_qr = false;
         s_loading_error = false;
-        show_loading_text("Starting QR login...", false);
+        show_loading_text(_("Starting QR login..."), false);
       }
     } else {
       request_chats();
@@ -2327,7 +2328,7 @@ static void message_context_strings(Message *message, char *title, size_t title_
                                     char *body, size_t body_size) {
   char *separator = strchr(message->context, '\n');
   copy_context_part(title, title_size, message->context, separator);
-  copy_context_part(body, body_size, separator ? separator + 1 : "Message", NULL);
+  copy_context_part(body, body_size, separator ? separator + 1 : _("Message"), NULL);
 }
 
 static void build_message_context(char *context, size_t context_size,
@@ -2340,16 +2341,16 @@ static void build_message_context(char *context, size_t context_size,
   }
   context[0] = '\0';
   if ((reply_sender && reply_sender[0]) || (reply_text && reply_text[0])) {
-    sender = reply_sender && reply_sender[0] ? reply_sender : "Reply";
-    text = reply_text && reply_text[0] ? reply_text : "Message";
+    sender = reply_sender && reply_sender[0] ? reply_sender : _("Reply");
+    text = reply_text && reply_text[0] ? reply_text : _("Message");
     snprintf(context, context_size, "%s\n%s", sender, text);
     trim_incomplete_utf8(context);
     return;
   }
   if ((forward_sender && forward_sender[0]) || (forward_text && forward_text[0])) {
-    sender = forward_sender && forward_sender[0] ? forward_sender : "Forwarded";
-    text = forward_text && forward_text[0] ? forward_text : "Message";
-    snprintf(context, context_size, "Fwd from %s\n%s", sender, text);
+    sender = forward_sender && forward_sender[0] ? forward_sender : _("Forwarded");
+    text = forward_text && forward_text[0] ? forward_text : _("Message");
+    snprintf(context, context_size, _("Fwd from %s\n%s"), sender, text);
     trim_incomplete_utf8(context);
     return;
   }
@@ -2929,7 +2930,7 @@ static void message_meta_time(const char *meta, char *dest, size_t dest_size);
 static uint8_t message_meta_receipts(const char *meta);
 
 static int meta_width(const char *meta) {
-  char time_text[8];
+  char time_text[32];
   if (!meta || !meta[0]) {
     return 0;
   }
@@ -3338,13 +3339,13 @@ static AppTimer *s_kb_save_timer;
 static const char *kb_placeholder(void) {
   switch (s_kb_mode) {
     case KeyboardModeReply:
-      return "Reply...";
+      return _("Reply...");
     case KeyboardModeEdit:
-      return "Edit message...";
+      return _("Edit message...");
     case KeyboardModeCompose:
       break;
   }
-  return "Message...";
+  return _("Message...");
 }
 
 static const char *kb_send_label(void) {
@@ -3458,7 +3459,7 @@ static void kb_mark_pending_failed(void) {
     Message *message = &s_messages[index];
     char text[TOUCH_KEYBOARD_MAX_TEXT];
     copy_cstr(text, sizeof(text), message->text);
-    set_message_strings(message, NULL, text, NULL, "not sent", NULL);
+    set_message_strings(message, NULL, text, NULL, _("not sent"), NULL);
     copy_cstr(message->id, sizeof(message->id), "failed");
     // The failed bubble still holds the text, so it comes back as the draft.
     if (!s_kb_draft[0]) {
@@ -3491,12 +3492,12 @@ static void touch_keyboard_send_result(bool ok) {
       Message *message = &s_messages[index];
       char text[TOUCH_KEYBOARD_MAX_TEXT];
       copy_cstr(text, sizeof(text), message->text);
-      set_message_strings(message, NULL, text, NULL, "sent", NULL);
+      set_message_strings(message, NULL, text, NULL, _("sent"), NULL);
       mark_messages_dirty();
     }
   } else {
     kb_mark_pending_failed();
-    show_status("Not sent - reopen keyboard to retry");
+    show_status(_("Not sent - reopen keyboard to retry"));
   }
 }
 
@@ -3504,10 +3505,10 @@ static void touch_keyboard_send_result(bool ok) {
 static bool kb_submitted(const char *text, void *context) {
   if (s_kb_mode == KeyboardModeEdit) {
     if (!s_kb_target_id[0]) {
-      show_status("No edit target");
+      show_status(_("No edit target"));
       return false;
     }
-    show_status("Editing...");
+    show_status(_("Editing..."));
     if (!send_command("edit_message", s_current_chat_id, text, NULL, s_kb_target_id)) {
       return false;
     }
@@ -3517,7 +3518,7 @@ static bool kb_submitted(const char *text, void *context) {
   }
 
   const char *reply_to = (s_kb_mode == KeyboardModeReply && s_kb_target_id[0]) ? s_kb_target_id : NULL;
-  show_status("Sending...");
+  show_status(_("Sending..."));
   if (!send_command("send_message", s_current_chat_id, text, reply_to, NULL)) {
     return false;
   }
@@ -3587,8 +3588,8 @@ static void open_touch_keyboard(KeyboardMode mode, const char *target_id, const 
   }
   layer_add_child(window_layer, keyboard_layer_get_layer(s_keyboard));
   window_set_click_config_provider(s_main_window, click_config_provider);
-  show_status(mode == KeyboardModeEdit ? "Edit message" : mode == KeyboardModeReply ? "Reply" :
-                                                                                       "Type message");
+  show_status(mode == KeyboardModeEdit ? _("Edit message") : mode == KeyboardModeReply ? _("Reply") :
+                                                                                       _("Type message"));
   recalc_message_layout();
   set_chat_scroll_offset(s_chat_content_height, true);
 }
@@ -3614,7 +3615,7 @@ static void touch_keyboard_draft_received(DictionaryIterator *iter) {
 #endif
 
 static void draw_message_meta_at(GContext *ctx, const Message *m, int right, int y, GColor color) {
-  char time_text[8];
+  char time_text[32];
   uint8_t receipts = message_meta_receipts(m->meta);
   int tick_w = receipts ? ticks_width(receipts) : 0;
   message_meta_time(m->meta, time_text, sizeof(time_text));
@@ -3742,8 +3743,9 @@ static void draw_message_context(GContext *ctx, Message *m, GRect rect) {
     return;
   }
   message_context_strings(m, title, sizeof(title), body, sizeof(body));
+  bool forward = i18n_starts_with(title, "Fwd from ");
   GColor accent = m->outgoing ? TG_OUT_ACCENT :
-                  (strncmp(title, "Fwd from ", 9) == 0 ? TG_LINK : tg_name_color(title));
+                  (forward ? TG_LINK : tg_name_color(title));
 #ifdef PBL_COLOR
   graphics_context_set_fill_color(ctx, m->outgoing ? TG_CTX_OUT : TG_CTX_IN);
   graphics_fill_rect(ctx, rect, 4, GCornersAll);
@@ -3751,7 +3753,7 @@ static void draw_message_context(GContext *ctx, Message *m, GRect rect) {
   graphics_context_set_fill_color(ctx, accent);
   graphics_fill_rect(ctx, GRect(rect.origin.x, rect.origin.y, 3, rect.size.h), 1, GCornersLeft);
   graphics_context_set_text_color(ctx, accent);
-  graphics_draw_text(ctx, strncmp(title, "Fwd from ", 9) == 0 ? title + 9 : title, font_bold14(),
+  graphics_draw_text(ctx, forward ? title + strlen(_("Fwd from ")) : title, font_bold14(),
                      GRect(rect.origin.x + 7, rect.origin.y - 1, rect.size.w - 9, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_text_color(ctx, TG_TEXT);
@@ -3777,10 +3779,10 @@ static void draw_message_image(GContext *ctx, Message *message, GRect image_rect
     return;
   }
   bool gif = message_is_gif(message);
-  const char *media_name = gif ? "GIF" : "Photo";
+  const char *media_name = gif ? _("GIF") : _("Photo");
   const char *label = message->image_failed ?
-                      (message->image_error[0] ? message->image_error : (gif ? "GIF failed" : "Photo failed")) :
-                      (message->image_requested ? "Loading..." : media_name);
+                      (message->image_error[0] ? message->image_error : (gif ? _("GIF failed") : _("Photo failed"))) :
+                      (message->image_requested ? _("Loading...") : media_name);
   const char *loading_detail = (!message->image_failed && message->image_requested && message->image_error[0]) ?
                                message->image_error : "";
 #ifdef PBL_COLOR
@@ -3860,7 +3862,7 @@ static void draw_compose_bar(GContext *ctx, GRect compose, bool selected) {
   }
   bool draft = touch_keyboard_has_draft();
   graphics_context_set_text_color(ctx, draft ? TG_TEXT : TG_SUBTEXT);
-  graphics_draw_text(ctx, draft ? "Continue draft" : "Message", font_18(),
+  graphics_draw_text(ctx, draft ? _("Continue draft") : _("Message"), font_18(),
                      GRect(field.origin.x + 12, field.origin.y + (compose.size.h - 24) / 2, field.size.w - 16, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   GPoint mc = GPoint(mic.origin.x + mic.size.w / 2, mic.origin.y + mic.size.h / 2);
@@ -3903,7 +3905,7 @@ static void messages_root_update_proc(Layer *layer, GContext *ctx) {
 
   if (s_message_count == 0) {
     draw_service_pill(ctx, bounds, bounds.size.h / 2 - 20,
-                      s_loading_messages ? "Loading messages..." : "No messages here yet");
+                      s_loading_messages ? _("Loading messages...") : _("No messages here yet"));
   }
 
   int first = 0;
@@ -4218,7 +4220,7 @@ static void request_chats(void) {
   s_chats_loading = true;
   s_chat_first_paint_reported = false;
   s_chat_request_attempts = 1;
-  show_loading_text("Loading...", false);
+  show_loading_text(_("Loading..."), false);
   show_status("Pebblegram");
   if (s_chat_menu) {
     menu_layer_reload_data(s_chat_menu);
@@ -4300,7 +4302,7 @@ static void message_retry_timer_callback(void *data) {
     s_newer_anchor_id[0] = '\0';
     clear_message_stage();
     reset_message_stream_state();
-    show_status(had_rows ? s_current_chat_title : "Messages failed");
+    show_status(had_rows ? s_current_chat_title : _("Messages failed"));
     mark_messages_dirty();
     return;
   }
@@ -4323,7 +4325,7 @@ static void message_timeout_timer_callback(void *data) {
   if (s_chats_loading && s_view_state != ViewStateChat) {
     s_chats_loading = false;
     s_loading_error = true;
-    show_loading_text("Chats failed", true);
+    show_loading_text(_("Chats failed"), true);
     show_status("Pebblegram");
     if (s_chat_menu) {
       menu_layer_reload_data(s_chat_menu);
@@ -4342,7 +4344,7 @@ static void message_timeout_timer_callback(void *data) {
   s_newer_anchor_id[0] = '\0';
   clear_message_stage();
   reset_message_stream_state();
-  show_status(had_rows ? s_current_chat_title : "Messages failed");
+  show_status(had_rows ? s_current_chat_title : _("Messages failed"));
   mark_messages_dirty();
 }
 
@@ -4409,7 +4411,7 @@ static bool retry_active_image_request(Message *message, const char *detail, uns
   message->image_failed = false;
   message->image_progress = 0;
   copy_cstr(message->image_error, sizeof(message->image_error),
-            detail && detail[0] ? detail : "Retrying");
+            detail && detail[0] ? detail : _("Retrying"));
   set_message_image_progress(message, 12);
   if (!send_active_image_request()) {
     schedule_image_retry();
@@ -4467,7 +4469,7 @@ static void request_next_image(void) {
 
   Message *message = &s_messages[image_index];
   message->image_failed = false;
-  copy_cstr(message->image_error, sizeof(message->image_error), "Waiting phone");
+  copy_cstr(message->image_error, sizeof(message->image_error), _("Waiting phone"));
   message->image_requested = true;
   set_message_image_progress(message, 5);
   reset_image_transfer_state();
@@ -4489,13 +4491,13 @@ static void image_retry_timer_callback(void *data) {
 static void request_older_messages(bool silent) {
   if (s_at_oldest) {
     if (!silent) {
-      show_status("No older messages");
+      show_status(_("No older messages"));
     }
     return;
   }
   if (s_message_count <= 0 || !s_messages[0].id[0]) {
     if (!silent) {
-      show_status("No older messages");
+      show_status(_("No older messages"));
     }
     return;
   }
@@ -4531,7 +4533,7 @@ static void request_older_messages(bool silent) {
   s_loading_older_messages = true;
   s_message_request_attempts = 1;
   if (!silent) {
-    show_status("Loading older...");
+    show_status(_("Loading older..."));
   }
   const char *anchor_id = (s_selected_message >= 0 && s_selected_message < s_message_count) ?
                           s_messages[s_selected_message].id : s_messages[0].id;
@@ -4581,7 +4583,7 @@ static void request_newer_messages(bool silent) {
   s_loading_newer_messages = true;
   s_message_request_attempts = 1;
   if (!silent) {
-    show_status("Loading newer...");
+    show_status(_("Loading newer..."));
   }
   const char *anchor_id = (s_selected_message >= 0 && s_selected_message < s_message_count) ?
                           s_messages[s_selected_message].id : s_messages[s_message_count - 1].id;
@@ -4630,7 +4632,7 @@ static void request_messages(const char *chat_id) {
   s_chat_view_pending = false;
   s_loading_messages = true;
   s_message_request_attempts = 1;
-  show_status("Loading messages...");
+  show_status(_("Loading messages..."));
   if (s_view_state != ViewStateChat || !s_messages_root) {
     s_chat_view_pending = false;
   } else {
@@ -4665,22 +4667,22 @@ static void maybe_prefetch_newer_messages(void) {
 static void send_text_message(const char *text, bool as_reply) {
   const char *reply_to = NULL;
   if (!text || !text[0]) {
-    show_status("Nothing to send");
+    show_status(_("Nothing to send"));
     return;
   }
   if (as_reply && s_selected_message >= 0 && s_selected_message < s_message_count) {
     reply_to = s_messages[s_selected_message].id;
   }
-  show_status("Sending...");
+  show_status(_("Sending..."));
   send_command("send_message", s_current_chat_id, text, reply_to, NULL);
 }
 
 static void edit_selected_message(const char *text) {
   if (!s_pending_edit_message_id[0]) {
-    show_status("No edit target");
+    show_status(_("No edit target"));
     return;
   }
-  show_status("Editing...");
+  show_status(_("Editing..."));
   send_command("edit_message", s_current_chat_id, text, NULL, s_pending_edit_message_id);
   s_pending_edit_message_id[0] = '\0';
 }
@@ -4704,7 +4706,7 @@ static bool selected_message_has_context(void) {
 
 static bool selected_message_context_is_forward(void) {
   return selected_message_has_context() &&
-         strncmp(s_messages[s_selected_message].context, "Fwd from ", 9) == 0;
+         i18n_starts_with(s_messages[s_selected_message].context, "Fwd from ");
 }
 
 static void delete_selected_message(void) {
@@ -4714,7 +4716,7 @@ static void delete_selected_message(void) {
   char message_id[MAX_ID];
   int delete_index = s_selected_message;
   copy_cstr(message_id, sizeof(message_id), s_messages[s_selected_message].id);
-  show_status("Deleting...");
+  show_status(_("Deleting..."));
   if (send_command("delete_message", s_current_chat_id, NULL, NULL, message_id)) {
     remove_message_at(delete_index);
   }
@@ -4753,7 +4755,7 @@ static const char *reaction_grid_glyph_at(int index) {
     return "";
   }
   if (reaction_grid_is_remove(index)) {
-    return "Remove";
+    return _("Remove");
   }
   return emoji_choice_at(REACTION_CHOICES, REACTION_CHOICES_CLASSIC, index);
 }
@@ -4781,7 +4783,7 @@ static void send_selected_reaction(const char *token) {
   if (!has_selected_message()) {
     return;
   }
-  show_status((token && strcmp(token, "remove") == 0) ? "Removing..." : "Reacting...");
+  show_status((token && strcmp(token, "remove") == 0) ? _("Removing...") : _("Reacting..."));
   send_command("send_reaction", s_current_chat_id, token, NULL, s_messages[s_selected_message].id);
 }
 
@@ -4789,7 +4791,7 @@ static void send_selected_chat_action(const char *command) {
   if (s_selected_chat < 0 || s_selected_chat >= s_chat_count) {
     return;
   }
-  show_status("Updating...");
+  show_status(_("Updating..."));
   send_command(command, s_chats[s_selected_chat].id, NULL, NULL, NULL);
 }
 
@@ -4895,7 +4897,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
         s_chats_loading = true;
         show_loading_text(status, false);
       }
-      if (strcmp(status, "Loading messages...") == 0) {
+      if (i18n_equals(status, "Loading messages...")) {
         cancel_message_retry();
       }
       show_status(status);
@@ -4923,7 +4925,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     char *offer = tuple_cstring(iter, MESSAGE_KEY_Text);
     clear_qr();
     s_offer_qr = offer && strcmp(offer, "qr") == 0;
-    if (error && strncmp(error, "Send failed", 11) == 0) {
+    if (error && i18n_starts_with(error, "Send failed")) {
       touch_keyboard_send_result(false);
     }
     cancel_message_timeout();
@@ -4932,14 +4934,14 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     if (s_view_state != ViewStateChat) {
       s_bridge_ready = false;
       s_chats_loading = true;
-      show_loading_text(error ? error : "Login failed", true);
+      show_loading_text(error ? error : _("Login failed"), true);
       show_status("Pebblegram");
     } else {
       s_loading_messages = false;
       s_loading_older_messages = false;
       s_loading_newer_messages = false;
       s_message_transfer_id = 0;
-      show_status(error ? error : "Error");
+      show_status(error ? error : _("Error"));
       mark_messages_dirty();
     }
     return;
@@ -5016,7 +5018,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
       reset_message_stream_state();
       s_loading_older_messages = false;
       s_loading_newer_messages = false;
-      show_status("Memory low");
+      show_status(_("Memory low"));
       return;
     }
     if (initial && !s_message_stream_silent && s_messages_root) {
@@ -5168,7 +5170,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
       clear_message_stage();
       reset_message_stream_state();
       if (!loading_silent) {
-        show_status("No older messages");
+        show_status(_("No older messages"));
         mark_messages_dirty();
       }
       return;
@@ -5512,7 +5514,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
         image_width <= 0 || image_height <= 0) {
       message->image_requested = false;
       message->image_failed = true;
-      set_message_image_error(message, "Photo failed");
+      set_message_image_error(message, _("Photo failed"));
       reset_image_transfer_state();
       mark_messages_dirty();
       request_next_image();
@@ -5543,10 +5545,10 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     if (!s_image_buffer) {
       // The heap is too fragmented or full for this size; ask for a smaller one.
       IMAGE_DIAG("PGIMG watch alloc fail msg=%s size=%d heap=%u", message_id, image_size, image_diag_heap_free());
-      if (!retry_active_image_request(message, "Resizing", (unsigned)(image_size * 3) / 4)) {
+      if (!retry_active_image_request(message, _("Resizing"), (unsigned)(image_size * 3) / 4)) {
         message->image_requested = false;
         message->image_failed = true;
-        set_message_image_error(message, "Not enough memory");
+        set_message_image_error(message, _("Not enough memory"));
         reset_image_transfer_state();
         request_next_image();
       }
@@ -5562,7 +5564,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     s_pack_repeat = 0;
     s_image_packed = packed;
     s_image_transfer_id = transfer_id;
-    copy_cstr(message->image_error, sizeof(message->image_error), "Receiving");
+    copy_cstr(message->image_error, sizeof(message->image_error), _("Receiving"));
     set_message_image_progress(message, 25);
     schedule_image_transfer_timeout();
     mark_messages_dirty();
@@ -5575,7 +5577,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     Message *message = find_message_by_image_token(message_id);
     bool is_active_image = message_id && strcmp(message_id, s_image_message_id) == 0;
     if (message && is_active_image && message->image_requested && !message->image_failed) {
-      copy_cstr(message->image_error, sizeof(message->image_error), detail && detail[0] ? detail : "Preparing");
+      copy_cstr(message->image_error, sizeof(message->image_error), detail && detail[0] ? detail : _("Preparing"));
       set_message_image_progress(message, image_loading_phase_percent(message->image_error));
       if (!s_image_buffer) {
         schedule_image_prepare_timeout();
@@ -5600,11 +5602,11 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
         !image_write_chunk(data->value->data, data_len)) {
       APP_LOG(APP_LOG_LEVEL_WARNING, "Image transfer gap for %s at %d expected %d",
               message_id, offset, s_image_expected_offset);
-      if (!retry_active_image_request(message, "Retrying", 0)) {
+      if (!retry_active_image_request(message, _("Retrying"), 0)) {
         if (message) {
           message->image_requested = false;
           message->image_failed = true;
-          set_message_image_error(message, "Photo transfer failed");
+          set_message_image_error(message, _("Photo transfer failed"));
         }
         clear_active_image_request();
         request_next_image();
@@ -5648,17 +5650,17 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
         message->image_error[0] = '\0';
         message->image_retry_level = 0;
       } else {
-        retrying_image = retry_active_image_request(message, "Retrying", (unsigned)(s_image_size * 3) / 4);
+        retrying_image = retry_active_image_request(message, _("Retrying"), (unsigned)(s_image_size * 3) / 4);
         if (!retrying_image) {
           message->image_failed = true;
-          set_message_image_error(message, "Photo failed");
+          set_message_image_error(message, _("Photo failed"));
         }
       }
     } else {
-      retrying_image = retry_active_image_request(message, "Retrying", 0);
+      retrying_image = retry_active_image_request(message, _("Retrying"), 0);
       if (!retrying_image) {
         message->image_failed = message_image_near_viewport(message_index_from_ptr(message), IMAGE_KEEP_MARGIN);
-        set_message_image_error(message, "Photo transfer failed");
+        set_message_image_error(message, _("Photo transfer failed"));
       }
     }
     if (!retrying_image) {
@@ -5688,7 +5690,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
       message->image_requested = false;
       message->image_failed = message_image_near_viewport(image_index, IMAGE_KEEP_MARGIN);
       if (message->image_failed) {
-        set_message_image_error(message, detail && detail[0] ? detail : "Photo failed");
+        set_message_image_error(message, detail && detail[0] ? detail : _("Photo failed"));
       } else {
         message->image_error[0] = '\0';
         message->image_progress = 0;
@@ -5704,17 +5706,17 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   }
 
   if (strcmp(type, "reacted") == 0) {
-    show_status("Reacted");
+    show_status(_("Reacted"));
   }
 
   if (strcmp(type, "sent") == 0) {
     touch_keyboard_send_result(true);
-    show_status("Sent");
+    show_status(_("Sent"));
     return;
   }
 
   if (strcmp(type, "edited") == 0) {
-    show_status("Edited");
+    show_status(_("Edited"));
     return;
   }
 
@@ -5724,7 +5726,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     if (deleted_index >= 0) {
       remove_message_at(deleted_index);
     }
-    show_status("Deleted");
+    show_status(_("Deleted"));
     return;
   }
 
@@ -5751,9 +5753,9 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     int chat_index = find_chat_index_by_id(chat_id);
     if (action && (strcmp(action, "archiveChat") == 0 || strcmp(action, "deleteChat") == 0)) {
       remove_chat_at(chat_index >= 0 ? chat_index : s_selected_chat);
-      show_status(strcmp(action, "archiveChat") == 0 ? "Archived" : "Deleted");
+      show_status(strcmp(action, "archiveChat") == 0 ? _("Archived") : _("Deleted"));
     } else if (action && strcmp(action, "muteChat") == 0) {
-      show_status("Muted");
+      show_status(_("Muted"));
     } else if (action && strcmp(action, "markUnread") == 0) {
       if (chat_index >= 0) {
         s_chats[chat_index].unread = true;
@@ -5763,15 +5765,15 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
           select_chat_row(s_selected_chat, false);
         }
       }
-      show_status("Marked unread");
+      show_status(_("Marked unread"));
     } else {
-      show_status("Done");
+      show_status(_("Done"));
     }
   }
 }
 
 static void inbox_dropped_callback(AppMessageResult reason, void *context) {
-  show_status("Message dropped");
+  show_status(_("Message dropped"));
 }
 
 static void outbox_sent_callback(DictionaryIterator *iter, void *context) {
@@ -5799,7 +5801,7 @@ static void outbox_failed_callback(DictionaryIterator *iter, AppMessageResult re
     mark_messages_dirty();
     return;
   }
-  show_status("Send failed");
+  show_status(_("Send failed"));
 }
 
 static void close_action_window(void) {
@@ -5871,10 +5873,10 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
       text = s_full_text_body ? s_full_text_body : "";
     } else if (s_full_text_context) {
       // "View Full Message": the full text arrives from the phone into the body.
-      copy_cstr(title, sizeof(title), m->outgoing ? "You" : (m->sender[0] ? m->sender : "Message"));
+      copy_cstr(title, sizeof(title), m->outgoing ? _("You") : (m->sender[0] ? m->sender : _("Message")));
       text = s_full_text_body ? s_full_text_body : m->text;
     } else {
-      copy_cstr(title, sizeof(title), m->outgoing ? "You" : (m->sender[0] ? m->sender : "Message"));
+      copy_cstr(title, sizeof(title), m->outgoing ? _("You") : (m->sender[0] ? m->sender : _("Message")));
       text = m->text;
     }
     heading = title;
@@ -5901,7 +5903,7 @@ static void full_text_layer_update_proc(Layer *layer, GContext *ctx) {
     if (!ROUND_UI) {
       draw_avatar(ctx, GPoint(pad + avatar_r, top + header_h / 2), avatar_r, heading, heading, NULL, TG_HEADER);
     }
-    char time_text[8];
+    char time_text[32];
     time_text[0] = '\0';
     if (!s_full_text_title[0] && meta) {
       message_meta_time(meta, time_text, sizeof(time_text));
@@ -5975,11 +5977,11 @@ static ActionMenuLevel *native_create_canned_level(bool as_reply) {
     return NULL;
   }
   if (count <= 0) {
-    native_add_action(level, "No canned messages", ActionItemConfirmCancel, -1);
+    native_add_action(level, _("No canned messages"), ActionItemConfirmCancel, -1);
     return level;
   }
   for (int i = 0; i < count; i++) {
-    native_add_action(level, s_canned[i][0] ? s_canned[i] : "Canned message",
+    native_add_action(level, s_canned[i][0] ? s_canned[i] : _("Canned message"),
                       as_reply ? ActionItemReplyCanned : ActionItemCanned, i);
   }
   return level;
@@ -6017,11 +6019,11 @@ static ActionMenuLevel *native_create_reply_level(void) {
   if (!level) {
     return NULL;
   }
-  native_add_action(level, "Dictate Reply", ActionItemReplyDictate, -1);
-  native_add_child(level, native_create_canned_level(true), "Canned Message");
-  native_add_child(level, native_create_emoji_level(true), "Emoji");
+  native_add_action(level, _("Dictate Reply"), ActionItemReplyDictate, -1);
+  native_add_child(level, native_create_canned_level(true), _("Canned Message"));
+  native_add_child(level, native_create_emoji_level(true), _("Emoji"));
   if (keyboard_is_supported()) {
-    native_add_action(level, "Type Reply", ActionItemReplyKeyboard, -1);
+    native_add_action(level, _("Type Reply"), ActionItemReplyKeyboard, -1);
   }
   return level;
 }
@@ -6033,35 +6035,35 @@ static ActionMenuLevel *native_build_main_level(void) {
   }
 
   if (!has_selected_message()) {
-    native_add_action(level, "Voice", ActionItemCompose, -1);
-    native_add_child(level, native_create_canned_level(false), "Canned Message");
-    native_add_child(level, native_create_emoji_level(false), "Emoji");
+    native_add_action(level, _("Voice"), ActionItemCompose, -1);
+    native_add_child(level, native_create_canned_level(false), _("Canned Message"));
+    native_add_child(level, native_create_emoji_level(false), _("Emoji"));
     if (keyboard_is_supported()) {
-      native_add_action(level, "Keyboard", ActionItemKeyboard, -1);
+      native_add_action(level, _("Keyboard"), ActionItemKeyboard, -1);
     }
-    native_add_action(level, "Go to Bottom", ActionItemGoToBottom, -1);
+    native_add_action(level, _("Go to Bottom"), ActionItemGoToBottom, -1);
     return level;
   }
 
-  native_add_child(level, native_create_reply_level(), "Reply");
-  native_add_child(level, native_create_reaction_level(), "React");
+  native_add_child(level, native_create_reply_level(), _("Reply"));
+  native_add_child(level, native_create_reaction_level(), _("React"));
   if (selected_message_has_context()) {
-    native_add_action(level, selected_message_context_is_forward() ? "View Forward" : "View Quote",
+    native_add_action(level, selected_message_context_is_forward() ? _("View Forward") : _("View Quote"),
                       ActionItemFullContext, -1);
   }
   if (s_messages[s_selected_message].outgoing) {
     if (keyboard_is_supported()) {
-      native_add_action(level, "Edit by Keyboard", ActionItemEditKeyboard, -1);
-      native_add_action(level, "Edit by Voice", ActionItemEdit, -1);
+      native_add_action(level, _("Edit by Keyboard"), ActionItemEditKeyboard, -1);
+      native_add_action(level, _("Edit by Voice"), ActionItemEdit, -1);
     } else {
-      native_add_action(level, "Edit Message", ActionItemEdit, -1);
+      native_add_action(level, _("Edit Message"), ActionItemEdit, -1);
     }
   }
   if (selected_message_is_truncated()) {
-    native_add_action(level, "View Full Message", ActionItemFullText, -1);
+    native_add_action(level, _("View Full Message"), ActionItemFullText, -1);
   }
-  native_add_action(level, "Delete Message", ActionItemDelete, -1);
-  native_add_action(level, "Go to Bottom", ActionItemGoToBottom, -1);
+  native_add_action(level, _("Delete Message"), ActionItemDelete, -1);
+  native_add_action(level, _("Go to Bottom"), ActionItemGoToBottom, -1);
   return level;
 }
 
@@ -6070,11 +6072,11 @@ static ActionMenuLevel *native_build_chat_level(void) {
   if (!level) {
     return NULL;
   }
-  native_add_action(level, "Archive Chat", ActionItemArchiveChat, -1);
-  native_add_action(level, "Delete Chat", ActionItemDeleteChat, -1);
-  native_add_action(level, "Mute Chat", ActionItemMuteChat, -1);
-  native_add_action(level, "Mark as Unread", ActionItemMarkUnread, -1);
-  native_add_action(level, "Go Back", ActionItemGoBack, -1);
+  native_add_action(level, _("Archive Chat"), ActionItemArchiveChat, -1);
+  native_add_action(level, _("Delete Chat"), ActionItemDeleteChat, -1);
+  native_add_action(level, _("Mute Chat"), ActionItemMuteChat, -1);
+  native_add_action(level, _("Mark as Unread"), ActionItemMarkUnread, -1);
+  native_add_action(level, _("Go Back"), ActionItemGoBack, -1);
   return level;
 }
 
@@ -6083,9 +6085,9 @@ static ActionMenuLevel *native_build_confirm_level(void) {
   if (!level) {
     return NULL;
   }
-  native_add_action(level, s_pending_chat_command[0] ? "Delete" : "Send",
+  native_add_action(level, s_pending_chat_command[0] ? _("Delete") : _("Send"),
                     ActionItemConfirmSend, -1);
-  native_add_action(level, "Cancel", ActionItemConfirmCancel, -1);
+  native_add_action(level, _("Cancel"), ActionItemConfirmCancel, -1);
   return level;
 }
 
@@ -6262,7 +6264,7 @@ static void native_action_perform(ActionMenu *action_menu, const ActionMenuItem 
     case ActionItemFullText:
       s_full_text_context = true;
       if (!has_selected_message() || !ensure_full_text_body()) {
-        show_status("Memory low");
+        show_status(_("Memory low"));
         break;
       }
       s_full_text_title[0] = '\0';
@@ -6275,7 +6277,7 @@ static void native_action_perform(ActionMenu *action_menu, const ActionMenuItem 
     case ActionItemFullContext:
       s_full_text_context = true;
       if (!has_selected_message() || !ensure_full_text_body()) {
-        show_status("Memory low");
+        show_status(_("Memory low"));
         break;
       }
       char body[MAX_CONTEXT_TEXT];
@@ -6296,10 +6298,10 @@ static void native_action_perform(ActionMenu *action_menu, const ActionMenuItem 
     case ActionItemDeleteChat:
       copy_cstr(s_pending_chat_command, sizeof(s_pending_chat_command), "delete_chat");
       if (s_selected_chat >= 0 && s_selected_chat < s_chat_count) {
-        snprintf(s_pending_text, MAX_TEXT, "Delete %s?",
+        snprintf(s_pending_text, MAX_TEXT, _("Delete %s?"),
                  s_chats[s_selected_chat].title);
       } else {
-        copy_cstr(s_pending_text, MAX_TEXT, "Delete chat?");
+        copy_cstr(s_pending_text, MAX_TEXT, _("Delete chat?"));
       }
       native_defer_action_mode(ActionMenuConfirm);
       break;
@@ -6342,7 +6344,7 @@ static void show_action_window(ActionMenuMode mode) {
   release_images_for_heap();
   if (mode != ActionMenuFullText) {
     if (!show_native_action_menu(mode)) {
-      show_status("Menu unavailable");
+      show_status(_("Menu unavailable"));
     }
     return;
   }
@@ -6382,7 +6384,7 @@ static void dictation_callback(DictationSession *session, DictationSessionStatus
     s_pending_chat_command[0] = '\0';
     show_action_window(ActionMenuConfirm);
   } else {
-    show_status("Dictation failed");
+    show_status(_("Dictation failed"));
   }
 }
 
@@ -6464,7 +6466,7 @@ static void main_select_click_handler(ClickRecognizerRef recognizer, void *conte
     show_action_window(ActionMenuMain);
   } else if (s_view_state == ViewStateChatList && s_chat_menu) {
     if (s_loading_messages) {
-      show_status("Loading messages...");
+      show_status(_("Loading messages..."));
       return;
     }
     MenuIndex index = menu_layer_get_selected_index(s_chat_menu);
@@ -6542,7 +6544,7 @@ static void main_up_click_handler(ClickRecognizerRef recognizer, void *context) 
   bool repeating = click_is_repeating(recognizer);
   if (s_view_state == ViewStateChatList && s_chat_menu) {
     if (s_loading_messages) {
-      show_status("Loading messages...");
+      show_status(_("Loading messages..."));
       return;
     }
     menu_layer_set_selected_next(s_chat_menu, true, MenuRowAlignCenter, !repeating);
@@ -6566,7 +6568,7 @@ static void main_up_click_handler(ClickRecognizerRef recognizer, void *context) 
 
   if (!chat_step(-1, repeating)) {
     if (s_loading_older_messages) {
-      show_status("Loading older...");
+      show_status(_("Loading older..."));
     } else {
       request_older_messages(false);
     }
@@ -6581,7 +6583,7 @@ static void main_down_click_handler(ClickRecognizerRef recognizer, void *context
   bool repeating = click_is_repeating(recognizer);
   if (s_view_state == ViewStateChatList && s_chat_menu) {
     if (s_loading_messages) {
-      show_status("Loading messages...");
+      show_status(_("Loading messages..."));
       return;
     }
     menu_layer_set_selected_next(s_chat_menu, false, MenuRowAlignCenter, !repeating);
@@ -6609,7 +6611,7 @@ static void main_down_click_handler(ClickRecognizerRef recognizer, void *context
   }
   if (!chat_step(1, repeating)) {
     if (s_loading_newer_messages) {
-      show_status("Loading newer...");
+      show_status(_("Loading newer..."));
     } else if (s_at_newest) {
       scroll_to_bottom(!repeating);
     } else {
@@ -6710,7 +6712,7 @@ static void touch_chat_list_select(int row, bool animated) {
 
 static void touch_chat_list_tap(GPoint point) {
   if (s_loading_messages) {
-    show_status("Loading messages...");
+    show_status(_("Loading messages..."));
     return;
   }
   int row = touch_chat_row_at(point);
@@ -7089,11 +7091,13 @@ static void main_window_disappear(Window *window) {
 }
 
 static void init(void) {
+  i18n_init(i18n_get_system_locale());
+  copy_cstr(s_loading_text, sizeof(s_loading_text), _("Loading..."));
   s_chats = calloc(MAX_CHATS, sizeof(Chat));
   s_messages = calloc(MAX_MESSAGES, sizeof(Message));
   s_pending_text = calloc(1, MAX_TEXT);
   s_canned = calloc(MAX_CANNED, CANNED_TEXT_LEN);
-  update_canned_replies("Yes|No|On my way|Call you later|Thanks");
+  update_canned_replies(_("Yes|No|On my way|Call you later|Thanks"));
 #if TOUCH_KEYBOARD_AVAILABLE
   s_kb_draft = calloc(1, TOUCH_KEYBOARD_MAX_TEXT);
 #endif
