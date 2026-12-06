@@ -123,66 +123,138 @@
 <body>
   <main>
     <h1>Pebblegram</h1>
-    <p class="lede">Please carefully read the instructions to get started. Most users will need to return here and tap "Save" twice to get logged in.</p>
+    <p class="lede" data-i18n="lede">Please carefully read the instructions to get started. Most users will need to return here and tap "Save" twice to get logged in.</p>
 
     <section class="instructions">
-      <h2>Login setup</h2>
+      <h2 data-i18n="setupTitle">Login setup</h2>
       <ol>
-        <li>Open <a href="https://my.telegram.org/" target="_blank" rel="noopener">my.telegram.org</a> and sign in with your Telegram phone number.</li>
-        <li>Choose <strong>API development tools</strong>. If Telegram asks you to create an app, fill in the required fields and submit it.</li>
-        <li>Copy the <strong>App api_id</strong> into Telegram API ID, then copy the <strong>App api_hash</strong> into Telegram API hash.</li>
-        <li>Enter your phone number in international format, including the plus sign and country code, such as <strong>+15551234567</strong>.</li>
-        <li>Tap <strong>Save</strong>. Telegram usually sends the login code as a message from <strong>Telegram</strong> inside your Telegram app on another device, not by SMS. The watch shows where it was sent. Pebblegram will not request another code for five minutes.</li>
-        <li>Open settings again, enter the Telegram login code. If you use Telegram two-step verification, enter your Telegram cloud password too.</li>
-        <li>Tap <strong>Save</strong> again to finish login. If Telegram still asks for a password, return here one more time and enter it.</li>
-        <li>If Telegram says the code was sent to another app, tap <strong>Log in with QR code</strong> instead. A QR code appears on the watch. On your phone open Telegram, then Settings, Devices, Link Desktop Device, and scan the watch. You can also press Select on the watch when it offers QR login.</li>
+        <li data-i18n="step1">Open <a href="https://my.telegram.org/" target="_blank" rel="noopener">my.telegram.org</a> and sign in with your Telegram phone number.</li>
+        <li data-i18n="step2">Choose <strong>API development tools</strong>. If Telegram asks you to create an app, fill in the required fields and submit it.</li>
+        <li data-i18n="step3">Copy the <strong>App api_id</strong> into Telegram API ID, then copy the <strong>App api_hash</strong> into Telegram API hash.</li>
+        <li data-i18n="step4">Enter your phone number in international format, including the plus sign and country code, such as <strong>+15551234567</strong>.</li>
+        <li data-i18n="step5">Tap <strong>Save</strong>. Telegram usually sends the login code as a message from <strong>Telegram</strong> inside your Telegram app on another device, not by SMS. The watch shows where it was sent. Pebblegram will not request another code for five minutes.</li>
+        <li data-i18n="step6">Open settings again, enter the Telegram login code. If you use Telegram two-step verification, enter your Telegram cloud password too.</li>
+        <li data-i18n="step7">Tap <strong>Save</strong> again to finish login. If Telegram still asks for a password, return here one more time and enter it.</li>
+        <li data-i18n="step8">If Telegram says the code was sent to another app, tap <strong>Log in with QR code</strong> instead. A QR code appears on the watch. On your phone open Telegram, then Settings, Devices, Link Desktop Device, and scan the watch. You can also press Select on the watch when it offers QR login.</li>
       </ol>
     </section>
 
     <div id="credentialsBlock">
-      <label for="apiId">Telegram API ID</label>
+      <label for="apiId" data-i18n="labelApiId">Telegram API ID</label>
       <input id="apiId" type="text" inputmode="numeric" placeholder="12345">
 
-      <label for="apiHash">Telegram API hash</label>
-      <input id="apiHash" type="password" placeholder="Required for first setup">
+      <label for="apiHash" data-i18n="labelApiHash">Telegram API hash</label>
+      <input id="apiHash" type="password" placeholder="Required for first setup" data-i18n-placeholder="Required for first setup">
 
-      <label for="phone">Phone number</label>
+      <label for="phone" data-i18n="labelPhone">Phone number</label>
       <input id="phone" type="tel" placeholder="+15551234567">
-      <div class="hint">Save with API ID, API hash, and phone number to request your Telegram login code. Pebblegram limits code requests to one every five minutes.</div>
+      <div class="hint" data-i18n="hintPhone">Save with API ID, API hash, and phone number to request your Telegram login code. Pebblegram limits code requests to one every five minutes.</div>
     </div>
 
     <div id="codeBlock">
-      <label for="code">Telegram login code</label>
+      <label for="code" data-i18n="labelCode">Telegram login code</label>
       <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="12345">
-      <div class="hint">Enter the Telegram login code. If you use Telegram two-step verification, enter your Telegram password too, then Save.</div>
+      <div class="hint" data-i18n="hintCode">Enter the Telegram login code. If you use Telegram two-step verification, enter your Telegram password too, then Save.</div>
     </div>
 
     <div id="passwordBlock">
-      <label for="password">Two-step password <span id="passwordOptional">(optional)</span></label>
-      <input id="password" type="password" placeholder="Telegram cloud password">
-      <div id="passwordHint" class="hint">Only needed if you enabled Telegram two-step verification.</div>
+      <label for="password"><span data-i18n="labelPassword">Two-step password</span> <span id="passwordOptional" data-i18n="optional">(optional)</span></label>
+      <input id="password" type="password" placeholder="Telegram cloud password" data-i18n-placeholder="Telegram cloud password">
+      <div id="passwordHint" class="hint" data-i18n="hintPassword">Only needed if you enabled Telegram two-step verification.</div>
     </div>
 
-    <button id="qrLogin" class="inline" type="button">Log in with QR code</button>
-    <div id="qrHint" class="hint">No phone number and no login code. The watch shows a QR code. In Telegram: Settings, Devices, Link Desktop Device, then scan the watch. This also works after Telegram says the code went to another app.</div>
+    <button id="qrLogin" class="inline" type="button" data-i18n="qrLogin">Log in with QR code</button>
+    <div id="qrHint" class="hint" data-i18n="qrHint">No phone number and no login code. The watch shows a QR code. In Telegram: Settings, Devices, Link Desktop Device, then scan the watch. This also works after Telegram says the code went to another app.</div>
 
-    <label>Canned replies</label>
+    <label data-i18n="labelCanned">Canned replies</label>
     <div id="cannedReplies"></div>
-    <button id="addReply" class="inline" type="button">Add a canned message</button>
+    <button id="addReply" class="inline" type="button" data-i18n="addReply">Add a canned message</button>
 
     <div class="row">
-      <button id="reset" class="secondary" type="button">Log out</button>
-      <button id="save" type="button">Save</button>
+      <button id="reset" class="secondary" type="button" data-i18n="reset">Log out</button>
+      <button id="save" type="button" data-i18n="save">Save</button>
     </div>
     <div id="status" class="status"></div>
 
     <section class="help">
-      <h2>Can't log in? Need help?</h2>
-      <p>Leave feedback or report login issues on the <a href="https://github.com/TomBolger/Pebblegram/issues" target="_blank" rel="noopener">Pebblegram GitHub issues page</a>. Include your Pebble model, phone OS, what step failed, and the exact message shown on the watch if you can read it.</p>
+      <h2 data-i18n="helpTitle">Can't log in? Need help?</h2>
+      <p data-i18n="helpText">Leave feedback or report login issues on the <a href="https://github.com/TomBolger/Pebblegram/issues" target="_blank" rel="noopener">Pebblegram GitHub issues page</a>. Include your Pebble model, phone OS, what step failed, and the exact message shown on the watch if you can read it.</p>
     </section>
   </main>
 
   <script>
+    // Localisation: the page runs in the phone's browser, so navigator.language
+    // is the right hint. English text stays in the markup as the fallback.
+    var LANG = /^ru\b/i.test(navigator.language || '') ? 'ru' : 'en';
+    var PAGE_RU = {
+      "lede": "Внимательно прочитайте инструкцию. Большинству пользователей нужно вернуться сюда и нажать «Сохранить» дважды.",
+      "setupTitle": "Настройка входа",
+      "step1": "Откройте <a href=\"https://my.telegram.org/\" target=\"_blank\" rel=\"noopener\">my.telegram.org</a> и войдите по номеру телефона Telegram.",
+      "step2": "Выберите <strong>API development tools</strong>. Если Telegram попросит создать приложение, заполните поля и отправьте.",
+      "step3": "Скопируйте <strong>App api_id</strong> в поле Telegram API ID, а <strong>App api_hash</strong> — в поле Telegram API hash.",
+      "step4": "Введите номер телефона в международном формате, со знаком «+» и кодом страны, например <strong>+79161234567</strong>.",
+      "step5": "Нажмите <strong>Сохранить</strong>. Telegram обычно присылает код не по SMS, а сообщением от <strong>Telegram</strong> в приложении на другом устройстве. Часы покажут, куда он отправлен. Новый код Pebblegram запросит не раньше чем через пять минут.",
+      "step6": "Откройте настройки снова и введите код входа Telegram. Если включена двухэтапная проверка, введите и облачный пароль.",
+      "step7": "Нажмите <strong>Сохранить</strong> ещё раз, чтобы завершить вход. Если Telegram снова просит пароль, вернитесь сюда и введите его.",
+      "step8": "Если Telegram сообщает, что код отправлен в другое приложение, нажмите <strong>Войти по QR-коду</strong>. На часах появится QR-код. В Telegram на телефоне откройте «Настройки» → «Устройства» → «Подключить устройство» и отсканируйте часы. Ещё можно нажать Select на часах, когда они предложат вход по QR.",
+      "labelApiId": "Telegram API ID",
+      "labelApiHash": "Telegram API hash",
+      "hintPhone": "Сохраните API ID, API hash и номер телефона, чтобы запросить код входа. Pebblegram разрешает запрашивать код раз в пять минут.",
+      "labelPhone": "Номер телефона",
+      "labelCode": "Код входа Telegram",
+      "hintCode": "Введите код входа Telegram. При двухэтапной проверке введите и пароль, затем нажмите «Сохранить».",
+      "labelPassword": "Двухэтапный пароль",
+      "optional": "(необязательно)",
+      "hintPassword": "Нужен только при включённой двухэтапной проверке Telegram.",
+      "qrLogin": "Войти по QR-коду",
+      "qrHint": "Без номера телефона и кода: на часах появится QR-код. В Telegram откройте «Настройки» → «Устройства» → «Подключить устройство» и отсканируйте часы. Это работает и когда Telegram говорит, что код ушёл в другое приложение.",
+      "labelCanned": "Быстрые ответы",
+      "addReply": "Добавить быстрый ответ",
+      "reset": "Выйти",
+      "save": "Сохранить",
+      "helpTitle": "Не получается войти?",
+      "helpText": "О проблемах входа пишите на <a href=\"https://github.com/TomBolger/Pebblegram/issues\" target=\"_blank\" rel=\"noopener\">страницу задач Pebblegram на GitHub</a>. Укажите модель Pebble, ОС телефона, шаг, на котором всё сломалось, и точный текст на часах, если его видно."
+    };
+    var RU = {
+      "Saved": "Сохранено",
+      "Only needed if you enabled Telegram two-step verification.": "Нужен только при включённой двухэтапной проверке Telegram.",
+      "Telegram requires your two-step password. Enter it and Save again.": "Telegram требует двухэтапный пароль. Введите его и нажмите «Сохранить» ещё раз.",
+      "Canned message": "Быстрый ответ",
+      "Yes|No|On my way|Call you later|Thanks": "Да|Нет|Уже в пути|Перезвоню|Спасибо",
+      "Telegram session saved.": "Сеанс Telegram сохранён.",
+      "Enter the Telegram login code and optional two-step password.": "Введите код входа Telegram и, если нужно, двухэтапный пароль.",
+      "Enter your Telegram two-step password.": "Введите двухэтапный пароль Telegram.",
+      "You will be logged out when you save.": "Выход произойдёт после сохранения.",
+      "Enter your Telegram API ID.": "Введите Telegram API ID.",
+      "Enter your Telegram API hash.": "Введите Telegram API hash.",
+      "Enter your phone number.": "Введите номер телефона.",
+      "Enter the Telegram login code.": "Введите код входа Telegram.",
+      "Telegram cloud password": "Облачный пароль Telegram",
+      "Required for first setup": "Нужно при первой настройке"
+    };
+
+    function T(english) {
+      return LANG === 'ru' && Object.prototype.hasOwnProperty.call(RU, english) ? RU[english] : english;
+    }
+
+    function applyRuText() {
+      if (LANG !== 'ru') {
+        return;
+      }
+      document.title = 'Pebblegram — настройки';
+      Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function(el) {
+        var key = el.getAttribute('data-i18n');
+        if (Object.prototype.hasOwnProperty.call(PAGE_RU, key)) {
+          el.innerHTML = PAGE_RU[key];
+        }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-placeholder]'), function(el) {
+        el.placeholder = T(el.getAttribute('data-i18n-placeholder'));
+      });
+    }
+
+    applyRuText();
+
     function params() {
       var result = {};
       function read(raw) {
@@ -224,7 +296,7 @@
 
     apiId.value = query.apiId || '';
     if (query.hasApiHash === '1') {
-      apiHash.placeholder = 'Saved';
+      apiHash.placeholder = T('Saved');
     }
     phone.value = query.phone || '';
 
@@ -245,7 +317,7 @@
       codeBlock.hidden = false;
       passwordBlock.hidden = false;
       passwordOptional.hidden = false;
-      passwordHint.textContent = 'Only needed if you enabled Telegram two-step verification.';
+      passwordHint.textContent = T('Only needed if you enabled Telegram two-step verification.');
       setQrVisible(true);
     }
 
@@ -254,7 +326,7 @@
       codeBlock.hidden = true;
       passwordBlock.hidden = false;
       passwordOptional.hidden = true;
-      passwordHint.textContent = 'Telegram requires your two-step password. Enter it and Save again.';
+      passwordHint.textContent = T('Telegram requires your two-step password. Enter it and Save again.');
       setQrVisible(false);
     }
 
@@ -278,13 +350,13 @@
       input.className = 'reply-row';
       input.type = 'text';
       input.maxLength = 39;
-      input.placeholder = 'Canned message';
+      input.placeholder = T('Canned message');
       input.value = value || '';
       cannedReplies.appendChild(input);
       updateAddButton();
     }
 
-    (query.cannedReplies || 'Yes|No|On my way|Call you later|Thanks').split('|').slice(0, maxReplies).forEach(function(value) {
+    (query.cannedReplies || T('Yes|No|On my way|Call you later|Thanks')).split('|').slice(0, maxReplies).forEach(function(value) {
       addReplyField(value);
     });
     while (cannedReplies.querySelectorAll('input').length < 5) {
@@ -292,7 +364,7 @@
     }
 
     if (query.hasSession === '1') {
-      statusLine.textContent = 'Telegram session saved.';
+      statusLine.textContent = T('Telegram session saved.');
       credentialsBlock.hidden = false;
       codeBlock.hidden = true;
       passwordBlock.hidden = true;
@@ -303,11 +375,11 @@
       code.disabled = true;
     } else if (query.authStage === 'code') {
       showCodeStage();
-      statusLine.textContent = 'Enter the Telegram login code and optional two-step password.';
+      statusLine.textContent = T('Enter the Telegram login code and optional two-step password.');
       code.focus();
     } else if (query.authStage === 'password') {
       showPasswordStage();
-      statusLine.textContent = 'Enter your Telegram two-step password.';
+      statusLine.textContent = T('Enter your Telegram two-step password.');
       password.focus();
     } else {
       showInitialStage();
@@ -327,7 +399,7 @@
       code.disabled = false;
       showInitialStage();
       password.value = '';
-      statusLine.textContent = 'You will be logged out when you save.';
+      statusLine.textContent = T('You will be logged out when you save.');
     });
 
     qrLogin.addEventListener('click', function() {
@@ -342,11 +414,11 @@
         data.apiHash = apiHash.value.trim();
       }
       if (!data.apiId) {
-        statusLine.textContent = 'Enter your Telegram API ID.';
+        statusLine.textContent = T('Enter your Telegram API ID.');
         return;
       }
       if (query.hasApiHash !== '1' && !data.apiHash) {
-        statusLine.textContent = 'Enter your Telegram API hash.';
+        statusLine.textContent = T('Enter your Telegram API hash.');
         return;
       }
       closeWith(data);
@@ -374,23 +446,23 @@
         data.apiHash = apiHash.value.trim();
       }
       if (!credentialsBlock.hidden && query.hasSession !== '1' && !data.apiId) {
-        statusLine.textContent = 'Enter your Telegram API ID.';
+        statusLine.textContent = T('Enter your Telegram API ID.');
         return;
       }
       if (!credentialsBlock.hidden && query.hasSession !== '1' && query.hasApiHash !== '1' && !data.apiHash) {
-        statusLine.textContent = 'Enter your Telegram API hash.';
+        statusLine.textContent = T('Enter your Telegram API hash.');
         return;
       }
       if (!credentialsBlock.hidden && query.hasSession !== '1' && !data.phone) {
-        statusLine.textContent = 'Enter your phone number.';
+        statusLine.textContent = T('Enter your phone number.');
         return;
       }
       if (!codeBlock.hidden && !data.code) {
-        statusLine.textContent = 'Enter the Telegram login code.';
+        statusLine.textContent = T('Enter the Telegram login code.');
         return;
       }
       if (query.authStage === 'password' && !data.password) {
-        statusLine.textContent = 'Enter your Telegram two-step password.';
+        statusLine.textContent = T('Enter your Telegram two-step password.');
         return;
       }
       closeWith(data);
